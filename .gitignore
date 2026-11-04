@@ -1,0 +1,31 @@
+build/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+*.iml
+.idea/
+android/local.properties
+ios/Flutter/Flutter.podspec
+**/ios/Pods/
+**/ios/.symlinks/
+*.g.dart
+.env
+android/app/google-services.json
+android/key.properties
+*.jks
+
+# ---- secrets (never commit) ----
+**/.env
+**/.env.*
+!**/.env.example
+backend/.env.neon
+
+# ---- local / generated ----
+**/node_modules/
+backend/dist/
+install_log.txt
+pubspec.lock.old*
+*.log

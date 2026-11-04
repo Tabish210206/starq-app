@@ -1,0 +1,51 @@
+# STARQ – run on your Android phone (USB)
+
+## 0. One-time
+- Phone: Settings → About phone → tap *Build number* 7× → Developer options → **USB debugging ON**.
+- Connect USB, accept the "Allow USB debugging" popup. Check: `adb devices` shows your phone.
+
+## 1. Backend (terminal 1)
+```bash
+cd backend
+npm install
+npx prisma generate
+npx prisma migrate deploy      # adds OTP + Complaint tables
+#   if that errors with a migration-history message, use instead:  npx prisma db push
+npm run create-admin -- admin@starq.in "Admin@123" "STARQ Admin" 9876543210
+npm run start:dev              # wait for: STARQ API running on port 3000
+```
+`backend/.env` is already created (Neon DB + your old **test** Razorpay keys, OTP in console mode).
+
+## 2. App (terminal 2)
+```bash
+adb reverse tcp:3000 tcp:3000  # phone's localhost:3000 -> your laptop's backend
+flutter pub get
+flutter run                    # pick your phone if asked
+```
+Run `adb reverse ...` again every time you re-plug the cable.
+
+## 3. Try every role
+| Role | How to log in | What you see |
+|---|---|---|
+| Customer | Create account → OTP (shown in yellow box in dev mode) | Home, Bookings, Rewards, **Help**, Profile |
+| Admin | email/password from `create-admin` | Overview · Requests · Bookings · Complaints · Partners |
+| Service person | Admin → Partners → **Add partner**, then log in with that email/password | My Jobs (start → arrived → start → complete), History |
+
+Flow to test: customer books & pays → booking appears in **Admin → Requests** (or auto-assigned if a partner is online) → admin **Assign** → partner app shows job → partner completes → customer raises complaint in **Help** → admin replies in **Complaints**.
+
+## 4. Going LIVE with Razorpay (real money)
+1. Razorpay Dashboard → switch to **Live mode** (account must be KYC-activated) → Account & Settings → API Keys → Generate.
+2. In `backend/.env` set
+   `RAZORPAY_KEY_ID="rzp_live_..."` and `RAZORPAY_KEY_SECRET="..."`, restart backend.
+3. The app automatically uses the key the backend sends – no app change needed.
+4. Test with the cheapest service; refund it from the Razorpay dashboard.
+5. (When deployed on a public server) Dashboard → Webhooks → `https://<server>/api/v1/payments/webhook`, events `payment.captured`, `payment.failed`, `order.paid`, and put the same secret in `RAZORPAY_WEBHOOK_SECRET`.
+
+## 5. Real OTP SMS
+Dev mode (`OTP_PROVIDER="console"`) shows the OTP in the app + backend log.
+For real SMS: create a 2Factor.in account → copy API key →
+`OTP_PROVIDER="twofactor"` and `TWOFACTOR_API_KEY="..."` in `backend/.env`. (MSG91 also supported.)
+
+## 6. Optional
+- Google Maps on tracking screen: add `MAPS_API_KEY=AIza...` to `android/local.properties`.
+- Support phone/email/WhatsApp shown in Help: edit `lib/features/support/support_config.dart`.
