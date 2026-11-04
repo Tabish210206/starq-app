@@ -1,17 +1,33 @@
-# starq_app
+# STARQ – Doorstep Car & Bike Wash
 
-A new Flutter project.
+Flutter app (customer, service partner and admin in one app) + NestJS/Prisma backend with Razorpay payments, OTP login and live GPS tracking.
 
-## Getting Started
+## Features
+- **Customer:** mobile OTP sign-up/login, book a wash (car/bike), Razorpay payment, live partner tracking, booking history, rewards, Help & Support (complaints, FAQs, policies).
+- **Service partner:** online/offline, assigned jobs, step-by-step job flow (on the way → arrived → washing → completed), decline job, call/navigate to customer, earnings, live GPS sharing.
+- **Admin:** overview stats, booking requests, assign/reassign partner, cancel bookings, complaints with replies, add/deactivate partners.
 
-This project is a starting point for a Flutter application.
+## Structure
+| Folder | What |
+|---|---|
+| `lib/` | Flutter app |
+| `backend/` | NestJS API (Prisma + PostgreSQL) |
+| `docs/` | Architecture, payments, legal policies |
 
-A few resources to get you started if this is your first Flutter project:
+## Run locally
+1. `backend/.env` – copy `backend/.env.example` and fill values (DB, JWT, Razorpay, OTP).
+2. `.env` (project root) – copy `.env.example`.
+3. Windows: double-click **`RUN_STARQ.bat`** (starts backend + installs app on a USB-connected Android phone).
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+Manual:
+```bash
+cd backend && npm install && npx prisma generate && npx prisma migrate deploy && npm run start:dev
+# new terminal, phone connected
+adb reverse tcp:3000 tcp:3000
+flutter pub get && flutter run
+```
+Create an admin: `cd backend && npm run create-admin -- admin@example.com "Password123" "Admin" 9XXXXXXXXX`
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+See `RUN_ON_PHONE.md` for full steps, live Razorpay and SMS setup.
+
+> Secrets (`.env` files) are git-ignored and must never be committed.
