@@ -28,7 +28,8 @@ describe('PaymentsService', () => {
           useValue: {
             payment: { 
               findFirst: jest.fn(),
-              update: jest.fn()
+              update: jest.fn(),
+              updateMany: jest.fn().mockResolvedValue({ count: 1 })
             },
             booking: {
               findUnique: jest.fn(),

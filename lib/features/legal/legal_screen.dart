@@ -13,7 +13,7 @@ class LegalScreen extends StatelessWidget {
     } else if (title.contains('Privacy')) {
       return "Privacy Policy\n\nWe collect basic account information and active booking location (for partners). Payments are handled by Razorpay. We do not sell your data. See full document in docs/legal/PRIVACY_POLICY.md.";
     } else if (title.contains('Refund')) {
-      return "Cancellation & Refund Policy\n\nCancel before partner assignment for no penalty. Once assigned, a fee may apply. Refunds process via Razorpay and may take 5-7 business days. See full document in docs/legal/CANCELLATION_REFUND_POLICY.md.";
+      return "Cancellation & Refund Policy\n\nCancel free of charge if more than 90 minutes remain before scheduled service start time. Within 90 minutes, cancellations are strictly blocked. Eligible refunds for paid bookings are submitted for admin review and processed via Razorpay within 5-7 business days. See full document in docs/legal/CANCELLATION_REFUND_POLICY.md.";
     }
     return "Legal Document for $title";
   }

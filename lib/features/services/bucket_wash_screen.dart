@@ -10,7 +10,7 @@ class BucketWashScreen extends StatelessWidget {
     return ServiceDetailTemplate(
       image: 'Bike_Bucket_wash.png',
       title: 'Bucket Wash',
-      price: '₹299',
+      price: '₹199',
       duration: '20 min',
       rating: '4.7',
       serviceId: data?['serviceId'],

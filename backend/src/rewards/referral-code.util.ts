@@ -69,6 +69,11 @@ export const POINTS_EXPIRY_DAYS = 90;
  */
 export const REFERRAL_REWARD_POINTS = 100;
 
+/**
+ * Review reward point amount (configurable default: 10 points).
+ */
+export const REVIEW_REWARD_POINTS = Number(process.env.REVIEW_REWARD_POINTS || 10);
+
 export function calculatePointsExpiryDate(fromDate: Date = new Date()): Date {
   const expiry = new Date(fromDate);
   expiry.setDate(expiry.getDate() + POINTS_EXPIRY_DAYS);

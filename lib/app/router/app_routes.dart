@@ -1,4 +1,6 @@
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+import 'package:starq_app/core/network/api_client.dart';
 import 'package:starq_app/features/auth/presentation/auth_provider.dart';
 
 // Onboarding & Auth
@@ -46,6 +48,9 @@ import 'package:starq_app/features/auth/phone_login_screen.dart';
 import 'package:starq_app/features/support/help_support_screen.dart';
 import 'package:starq_app/features/support/policy_screen.dart';
 import 'package:starq_app/features/support/raise_complaint_screen.dart';
+import 'package:starq_app/features/partner_onboarding/screens/partner_onboarding_wizard_screen.dart';
+import 'package:starq_app/features/partner_onboarding/screens/partner_status_screen.dart';
+
 
 GoRouter createAppRouter(AuthProvider authProvider) {
   return GoRouter(
@@ -62,12 +67,15 @@ GoRouter createAppRouter(AuthProvider authProvider) {
           state.matchedLocation == '/onboarding' ||
           state.matchedLocation == '/role-selection' ||
           state.matchedLocation == '/phone-login' ||
-          state.matchedLocation == '/otp-verify';
+          state.matchedLocation == '/otp-verify' ||
+          state.matchedLocation == '/partner-onboarding';
 
       if (state.matchedLocation == '/splash') {
         if (isAuth) {
           if (authProvider.currentUser?.role == 'PARTNER') {
-            return '/partner-dashboard';
+            return (authProvider.currentUser?.isApprovedPartner ?? false)
+                ? '/partner-dashboard'
+                : '/partner-status';
           } else if (authProvider.currentUser?.role == 'ADMIN') {
             return '/admin-dashboard';
           }
@@ -82,17 +90,26 @@ GoRouter createAppRouter(AuthProvider authProvider) {
       }
 
       final role = authProvider.currentUser?.role;
-      if (isAuth && isAuthRoute) {
+      if (isAuth && (state.matchedLocation == '/sign-in' || state.matchedLocation == '/create-account' || state.matchedLocation == '/onboarding' || state.matchedLocation == '/phone-login' || state.matchedLocation == '/otp-verify')) {
         if (role == 'PARTNER') {
-          return '/partner-dashboard';
+          return (authProvider.currentUser?.isApprovedPartner ?? false)
+              ? '/partner-dashboard'
+              : '/partner-status';
         } else if (role == 'ADMIN') {
           return '/admin-dashboard';
         }
         return '/home';
       }
 
+      // Guard partner dashboard: only approved partners can enter
+      if (isAuth && state.matchedLocation == '/partner-dashboard') {
+        if (!(authProvider.currentUser?.isApprovedPartner ?? false)) {
+          return '/partner-status';
+        }
+      }
+
       // Keep staff on their own dashboards (e.g. a login screen calling go('/home')).
-      if (isAuth && role == 'PARTNER' && state.matchedLocation == '/home') return '/partner-dashboard';
+      if (isAuth && role == 'PARTNER' && (authProvider.currentUser?.isApprovedPartner ?? false) && state.matchedLocation == '/home') return '/partner-dashboard';
       if (isAuth && role == 'ADMIN' && state.matchedLocation == '/home') return '/admin-dashboard';
       if (isAuth && state.matchedLocation == '/admin-dashboard' && role != 'ADMIN') return '/home';
       if (isAuth && state.matchedLocation == '/partner-dashboard' && role != 'PARTNER') return '/home';
@@ -120,6 +137,19 @@ GoRouter createAppRouter(AuthProvider authProvider) {
       GoRoute(
         path: '/role-selection',
         builder: (context, state) => const RoleSelectionScreen(),
+      ),
+      GoRoute(
+        path: '/partner-onboarding',
+        builder: (context, state) => PartnerOnboardingWizardScreen(
+          apiClient: context.read<ApiClient>(),
+        ),
+      ),
+      GoRoute(
+        path: '/partner-status',
+        builder: (context, state) => PartnerStatusScreen(
+          initialData: state.extra as Map<String, dynamic>?,
+          apiClient: context.read<ApiClient>(),
+        ),
       ),
       GoRoute(
         path: '/sign-in',
@@ -195,7 +225,7 @@ GoRouter createAppRouter(AuthProvider authProvider) {
       ),
       GoRoute(
         path: '/booking-details',
-        builder: (context, state) => const BookingDetailsScreen(),
+        builder: (context, state) => BookingDetailsScreen(bookingId: state.extra is String ? state.extra as String : null),
       ),
       GoRoute(
         path: '/payment',
@@ -208,6 +238,7 @@ GoRouter createAppRouter(AuthProvider authProvider) {
           return OrderConfirmedScreen(
             bookingId: extra is Map ? extra['bookingId']?.toString() : (extra is String ? extra : null),
             amount: extra is Map ? (extra['amount'] as num?)?.toDouble() : null,
+            data: extra is Map ? Map<String, dynamic>.from(extra) : null,
           );
         },
       ),

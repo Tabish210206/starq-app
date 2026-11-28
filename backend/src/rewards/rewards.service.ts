@@ -1,5 +1,6 @@
 import {
   Injectable,
+  BadRequestException,
   NotFoundException,
   ConflictException,
   InternalServerErrorException,
@@ -11,7 +12,27 @@ import {
   calculateUserPointsSummary,
   calculatePointsExpiryDate,
   REFERRAL_REWARD_POINTS,
+  REVIEW_REWARD_POINTS,
+  calculateBookingPoints,
 } from './referral-code.util';
+
+
+export const REWARDS_CATALOG = [
+  {
+    id: 'rew_discount_50',
+    name: '₹50 Wash Voucher',
+    pointsCost: 50,
+    discountAmount: 50,
+    description: 'Redeem 50 STARQ Points for ₹50 off your doorstep wash',
+  },
+  {
+    id: 'rew_discount_100',
+    name: '₹100 Premium Care Voucher',
+    pointsCost: 100,
+    discountAmount: 100,
+    description: 'Redeem 100 STARQ Points for ₹100 off any premium package',
+  },
+];
 
 export interface PointsSummaryDto {
   balance: number;
@@ -64,6 +85,80 @@ export class RewardsService {
    * Retrieves points summary (active balance, expiring points, expired points)
    * derived directly from the user's PointsLedger records without a separate balance column.
    */
+  async redeemReward(
+    userId: string,
+    rewardId: string,
+    idempotencyKey?: string,
+  ): Promise<{
+    success: boolean;
+    voucherCode: string;
+    rewardName: string;
+    discountAmount: number;
+    pointsDeducted: number;
+    newBalance: number;
+  }> {
+    if (!rewardId) {
+      throw new BadRequestException('Reward ID is required');
+    }
+
+    const reward = REWARDS_CATALOG.find((r) => r.id === rewardId);
+    if (!reward) {
+      throw new BadRequestException(`Reward with ID '${rewardId}' not found in catalog.`);
+    }
+
+    // Check active balance
+    const summary = await this.getPointsSummary(userId);
+    if (summary.balance < reward.pointsCost) {
+      throw new BadRequestException(
+        `Insufficient points balance. You need ${reward.pointsCost} points to redeem this voucher, but your active balance is ${summary.balance}.`,
+      );
+    }
+
+    const effectiveIdempotencyKey =
+      idempotencyKey || `redeem_${userId}_${rewardId}_${Date.now()}`;
+
+    // If an entry with this idempotencyKey already exists, prevent double deduction
+    const existingEntry = await this.prisma.pointsLedger.findFirst({
+      where: { idempotencyKey: effectiveIdempotencyKey },
+    });
+    if (existingEntry) {
+      return {
+        success: true,
+        voucherCode: `STQ-${effectiveIdempotencyKey.slice(-6).toUpperCase()}`,
+        rewardName: reward.name,
+        discountAmount: reward.discountAmount,
+        pointsDeducted: Math.abs(existingEntry.points),
+        newBalance: summary.balance,
+      };
+    }
+
+    const voucherCode = `STQ-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+
+    await this.prisma.$transaction(async (tx) => {
+      // Create negative points entry in PointsLedger
+      await tx.pointsLedger.create({
+        data: {
+          userId,
+          points: -reward.pointsCost,
+          type: 'redeemed_voucher',
+          description: `Redeemed for ${reward.name} (Voucher: ${voucherCode})`,
+          idempotencyKey: effectiveIdempotencyKey,
+        },
+      });
+    });
+
+    const newSummary = await this.getPointsSummary(userId);
+
+    return {
+      success: true,
+      voucherCode,
+      rewardName: reward.name,
+      discountAmount: reward.discountAmount,
+      pointsDeducted: reward.pointsCost,
+      newBalance: newSummary.balance,
+    };
+  }
+
   async getPointsSummary(userId: string): Promise<PointsSummaryDto> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -379,6 +474,212 @@ export class RewardsService {
           awarded: false,
           reason: 'Duplicate referral reward or idempotency conflict detected',
         };
+      }
+      throw err;
+    }
+  }
+
+
+  /**
+   * Awards service-completion points (5 points per ₹100 spent) to the booking customer.
+   * Enforces exactly-once execution via unique idempotencyKey on PointsLedger.
+   */
+  async awardBookingCompletionPoints(bookingId: string): Promise<{ awarded: boolean; pointsAwarded: number; reason?: string }> {
+    if (!bookingId) return { awarded: false, pointsAwarded: 0, reason: 'Invalid booking ID' };
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const booking = await tx.booking.findUnique({
+          where: { id: bookingId },
+          include: { payments: true },
+        });
+
+        if (!booking) {
+          return { awarded: false, pointsAwarded: 0, reason: 'Booking not found' };
+        }
+
+        const completedStatuses = ['COMPLETED', 'SERVICE_COMPLETED', 'CUSTOMER_FEEDBACK_PENDING'];
+        if (!completedStatuses.includes(booking.status)) {
+          return { awarded: false, pointsAwarded: 0, reason: `Booking status is ${booking.status}, not completed` };
+        }
+
+        const idempotencyKey = `booking_completion_${booking.id}`;
+        const existingEntry = await tx.pointsLedger.findFirst({
+          where: { idempotencyKey },
+        });
+        if (existingEntry) {
+          return { awarded: false, pointsAwarded: 0, reason: 'Booking completion points already awarded' };
+        }
+
+        const capturedAmount = (booking.payments || [])
+          .filter((p) => p.status === 'captured')
+          .reduce((sum, p) => sum + (p.amount || 0), 0);
+        const effectiveAmount = capturedAmount > 0 ? capturedAmount : booking.totalAmount;
+
+        const points = calculateBookingPoints(effectiveAmount);
+        if (points <= 0) {
+          return { awarded: false, pointsAwarded: 0, reason: 'Booking amount yields 0 points' };
+        }
+
+        const expiresAt = calculatePointsExpiryDate(new Date());
+        const orderNumber = booking.id.length >= 8 ? `STQ-${booking.id.substring(0, 8).toUpperCase()}` : `STQ-${booking.id.toUpperCase()}`;
+
+        await tx.pointsLedger.create({
+          data: {
+            userId: booking.userId,
+            points,
+            type: 'earned_booking',
+            description: `STARQ Points earned for completed booking #${orderNumber}`,
+            bookingId: booking.id,
+            expiresAt,
+            idempotencyKey,
+          },
+        });
+
+        return {
+          awarded: true,
+          pointsAwarded: points,
+        };
+      });
+    } catch (err: any) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        return { awarded: false, pointsAwarded: 0, reason: 'Duplicate award detected via idempotency key' };
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Awards review-submission points to the customer upon rating an experience.
+   * Enforces exactly-once execution via unique idempotencyKey on PointsLedger.
+   */
+  async awardReviewReward(userId: string, bookingId: string, reviewId: string): Promise<{ awarded: boolean; pointsAwarded: number; reason?: string }> {
+    const idempotencyKey = `review_reward_${bookingId}`;
+    try {
+      const existing = await this.prisma.pointsLedger.findFirst({
+        where: { idempotencyKey },
+      });
+      if (existing) {
+        return { awarded: false, pointsAwarded: 0, reason: 'Review reward already credited' };
+      }
+
+      const reviewPoints = REVIEW_REWARD_POINTS;
+      const expiresAt = calculatePointsExpiryDate(new Date());
+
+      await this.prisma.pointsLedger.create({
+        data: {
+          userId,
+          points: reviewPoints,
+          type: 'earned_review',
+          description: 'STARQ Points reward for rating and reviewing service',
+          bookingId,
+          expiresAt,
+          idempotencyKey,
+        },
+      });
+
+      return { awarded: true, pointsAwarded: reviewPoints };
+    } catch (err: any) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        return { awarded: false, pointsAwarded: 0, reason: 'Duplicate review reward detected' };
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Deducts points redeemed during checkout for a booking upon payment capture.
+   * Enforces exactly-once execution via unique idempotencyKey on PointsLedger.
+   */
+  async deductBookingPoints(
+    userId: string,
+    bookingId: string,
+    points: number,
+  ): Promise<{ deducted: boolean; pointsDeducted: number }> {
+    if (!userId || !bookingId || points <= 0) {
+      return { deducted: false, pointsDeducted: 0 };
+    }
+    const idempotencyKey = `redeem_booking_${bookingId}`;
+    try {
+      const existing = await this.prisma.pointsLedger.findFirst({
+        where: { idempotencyKey },
+      });
+      if (existing) {
+        return { deducted: false, pointsDeducted: 0 };
+      }
+
+      const orderNumber =
+        bookingId.length >= 8
+          ? `STQ-${bookingId.substring(0, 8).toUpperCase()}`
+          : `STQ-${bookingId.toUpperCase()}`;
+
+      await this.prisma.pointsLedger.create({
+        data: {
+          userId,
+          points: -points,
+          type: 'redeemed_discount',
+          description: `STARQ Points redeemed for booking #${orderNumber}`,
+          bookingId,
+          idempotencyKey,
+        },
+      });
+
+      return { deducted: true, pointsDeducted: points };
+    } catch (err: any) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        return { deducted: false, pointsDeducted: 0 };
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Refunds redeemed points if a paid booking is cancelled.
+   * Enforces exactly-once execution via unique idempotencyKey on PointsLedger.
+   */
+  async refundBookingPoints(
+    userId: string,
+    bookingId: string,
+  ): Promise<{ refunded: boolean; pointsRefunded: number }> {
+    if (!userId || !bookingId) return { refunded: false, pointsRefunded: 0 };
+    const refundIdempotencyKey = `refund_points_booking_${bookingId}`;
+    const redeemIdempotencyKey = `redeem_booking_${bookingId}`;
+    try {
+      const redeemedEntry = await this.prisma.pointsLedger.findFirst({
+        where: { idempotencyKey: redeemIdempotencyKey },
+      });
+      if (!redeemedEntry || redeemedEntry.points >= 0) {
+        return { refunded: false, pointsRefunded: 0 };
+      }
+
+      const existingRefund = await this.prisma.pointsLedger.findFirst({
+        where: { idempotencyKey: refundIdempotencyKey },
+      });
+      if (existingRefund) {
+        return { refunded: false, pointsRefunded: 0 };
+      }
+
+      const pointsToRefund = Math.abs(redeemedEntry.points);
+      const orderNumber =
+        bookingId.length >= 8
+          ? `STQ-${bookingId.substring(0, 8).toUpperCase()}`
+          : `STQ-${bookingId.toUpperCase()}`;
+
+      await this.prisma.pointsLedger.create({
+        data: {
+          userId,
+          points: pointsToRefund,
+          type: 'refunded_points',
+          description: `Refunded STARQ Points for cancelled booking #${orderNumber}`,
+          bookingId,
+          idempotencyKey: refundIdempotencyKey,
+        },
+      });
+
+      return { refunded: true, pointsRefunded: pointsToRefund };
+    } catch (err: any) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        return { refunded: false, pointsRefunded: 0 };
       }
       throw err;
     }

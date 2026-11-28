@@ -14,8 +14,8 @@ async function verify() {
     { serviceId: 'a0000002-0000-4000-8000-000000000002', vehicleId: carVehicleId, expectedPrice: 399, name: 'Interior Cleaning' },
     { serviceId: 'a0000003-0000-4000-8000-000000000003', vehicleId: carVehicleId, expectedPrice: 999, name: 'Full Detailing' },
     { serviceId: 'a0000004-0000-4000-8000-000000000004', vehicleId: carVehicleId, expectedPrice: 1299, name: 'Premium Wash' },
-    { serviceId: 'a0000005-0000-4000-8000-000000000005', vehicleId: bikeVehicleId, expectedPrice: 299, name: 'Bucket Wash' },
-    { serviceId: 'a0000006-0000-4000-8000-000000000006', vehicleId: bikeVehicleId, expectedPrice: 399, name: 'Pressure Wash' },
+    { serviceId: 'a0000005-0000-4000-8000-000000000005', vehicleId: bikeVehicleId, expectedPrice: 199, name: 'Bucket Wash' },
+    { serviceId: 'a0000006-0000-4000-8000-000000000006', vehicleId: bikeVehicleId, expectedPrice: 299, name: 'Pressure Wash' },
   ];
 
   console.log('--- VERIFYING QUOTES FOR ALL 6 SERVICES ---');

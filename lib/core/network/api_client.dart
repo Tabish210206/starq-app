@@ -44,6 +44,7 @@ class ApiClient {
             final candidates = [
               'http://127.0.0.1:3000/api/v1',
               'http://localhost:3000/api/v1',
+              'http://192.168.1.14:3000/api/v1',
               'http://192.168.0.100:3000/api/v1',
               'http://192.168.0.105:3000/api/v1',
               'http://192.168.0.118:3000/api/v1',

@@ -1,4 +1,4 @@
-import { IsString, IsArray, IsOptional, IsDateString } from 'class-validator';
+import { IsString, IsArray, IsOptional, IsDateString, IsNumber } from 'class-validator';
 
 export class CreateBookingDto {
   @IsString()
@@ -22,6 +22,10 @@ export class CreateBookingDto {
   @IsString()
   @IsOptional()
   idempotencyKey?: string;
+
+  @IsOptional()
+  @IsNumber()
+  pointsToRedeem?: number;
 
   @IsOptional()
   addressData?: {

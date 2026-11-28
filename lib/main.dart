@@ -27,6 +27,9 @@ void main() async {
   runApp(
     MultiProvider(
       providers: [
+        Provider<ApiClient>.value(
+          value: apiClient,
+        ),
         ChangeNotifierProvider(
           create: (_) => AuthProvider(apiClient, SecureStorageService()),
         ),

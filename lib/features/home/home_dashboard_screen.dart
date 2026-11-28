@@ -21,6 +21,15 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
   String _selectedCategory = 'CAR';
   VehicleCategory _selectedVehicleCategory = VehicleCategory.hatchback;
   bool _userToggledCategory = false;
+  int _homeSelectedRating = 5;
+  bool _homeIsSubmittingReview = false;
+  final TextEditingController _homeCommentController = TextEditingController();
+
+  @override
+  void dispose() {
+    _homeCommentController.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -30,6 +39,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
         context.read<AddressProvider>().fetchAddresses();
       } catch (_) {}
       context.read<BookingProvider>().fetchActiveBooking();
+      context.read<BookingProvider>().fetchPendingReviews();
       final garage = context.read<GarageProvider>();
       garage.load().then((_) {
         if (mounted && garage.selected != null && !_userToggledCategory) {
@@ -407,6 +417,186 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                 children: _buildServiceTiles(context, provider, _selectedCategory, _selectedVehicleCategory, garage),
               ),
               const SizedBox(height: 20),
+
+              // Service Rating Prompt on Home Page
+              if (provider.pendingReviews.isNotEmpty) ...[
+                Builder(builder: (context) {
+                  final pending = provider.pendingReviews.first;
+                  final bookingId = pending['id']?.toString() ?? pending['bookingId']?.toString() ?? '';
+                  final orderNum = pending['orderNumber']?.toString() ?? pending['bookingNumber']?.toString() ?? 'Wash';
+                  final serviceName = pending['serviceName']?.toString() ?? 'Doorstep Wash';
+                  final partnerName = pending['partnerName']?.toString() ?? 'STARQ Partner';
+
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 16),
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [
+                          Color(0xFFFFFBEB),
+                          Colors.white,
+                        ],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      border: Border.all(color: Colors.amber.shade300, width: 1.5),
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.amber.withValues(alpha: 0.15),
+                          blurRadius: 8,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: Colors.amber.shade100,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(Icons.star_rounded, color: Colors.amber, size: 22),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Text(
+                                        'Rate Your Service',
+                                        style: AppTextStyles.subheading.copyWith(fontSize: 15),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFDCFCE7),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: const Text(
+                                          '+10 pts',
+                                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF15803D)),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '$serviceName by $partnerName ($orderNum)',
+                                    style: AppTextStyles.body.copyWith(fontSize: 12, color: AppColors.textLight),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: List.generate(5, (index) {
+                            final star = index + 1;
+                            return IconButton(
+                              iconSize: 32,
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              constraints: const BoxConstraints(),
+                              icon: Icon(
+                                star <= _homeSelectedRating ? Icons.star_rounded : Icons.star_outline_rounded,
+                                color: Colors.amber,
+                              ),
+                              onPressed: _homeIsSubmittingReview
+                                  ? null
+                                  : () {
+                                      setState(() {
+                                        _homeSelectedRating = star;
+                                      });
+                                    },
+                            );
+                          }),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _homeCommentController,
+                          maxLines: 1,
+                          decoration: InputDecoration(
+                            hintText: 'Share quick feedback (optional)...',
+                            hintStyle: const TextStyle(fontSize: 12),
+                            filled: true,
+                            fillColor: const Color(0xFFF9FAFB),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide(color: Colors.grey.shade300),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide(color: Colors.grey.shade300),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 42,
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primary,
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            onPressed: _homeIsSubmittingReview
+                                ? null
+                                : () async {
+                                    setState(() => _homeIsSubmittingReview = true);
+                                    final ok = await provider.submitReview(
+                                      bookingId,
+                                      _homeSelectedRating,
+                                      _homeCommentController.text,
+                                    );
+                                    setState(() => _homeIsSubmittingReview = false);
+                                    if (!context.mounted) return;
+                                    if (ok) {
+                                      _homeCommentController.clear();
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Thank you for rating! 10 STARQ Points awarded.'),
+                                          backgroundColor: Color(0xFF15803D),
+                                        ),
+                                      );
+                                    } else {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(provider.error ?? 'Could not submit rating. Please try again.'),
+                                          backgroundColor: Colors.red,
+                                        ),
+                                      );
+                                    }
+                                  },
+                            child: _homeIsSubmittingReview
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                  )
+                                : const Text(
+                                    'Submit Rating',
+                                    style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 13),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
 
               // Upcoming bookings
               if (activeBooking != null)
@@ -831,14 +1021,14 @@ class _ServiceItemConfig {
 const List<_ServiceItemConfig> _kBikeServices = [
   _ServiceItemConfig(
     title: 'Bucket Wash',
-    defaultPrice: '₹299',
+    defaultPrice: '₹199',
     image: 'Bike_Bucket_wash.png',
     route: '/bucket-wash',
     category: 'BIKE',
   ),
   _ServiceItemConfig(
     title: 'Pressure Wash',
-    defaultPrice: '₹399',
+    defaultPrice: '₹299',
     image: 'Bike_Pressure_Wash.png',
     route: '/pressure-wash',
     category: 'BIKE',

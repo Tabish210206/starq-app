@@ -98,8 +98,7 @@ class Booking {
       status == BookingStatus.providerOnTheWay ||
       status == BookingStatus.arrived ||
       status == BookingStatus.serviceStarted ||
-      status == BookingStatus.serviceInProgress ||
-      status == BookingStatus.customerFeedbackPending;
+      status == BookingStatus.serviceInProgress;
 
   bool get canTrack =>
       status == BookingStatus.partnerAssigned ||
@@ -108,6 +107,7 @@ class Booking {
 
   bool get isCompleted =>
       status == BookingStatus.serviceCompleted ||
+      status == BookingStatus.customerFeedbackPending ||
       status == BookingStatus.completed;
 
   String get statusDisplay {
@@ -127,6 +127,7 @@ class Booking {
       case BookingStatus.serviceInProgress:
         return 'Wash In Progress';
       case BookingStatus.serviceCompleted:
+      case BookingStatus.customerFeedbackPending:
       case BookingStatus.completed:
         return 'Completed';
       case BookingStatus.cancelled:
@@ -140,10 +141,12 @@ class Booking {
     final id = json['id'] as String? ?? '';
 
     // Support backend fallback for bookingNumber when not explicitly set
-    final rawBookingNum = json['booking_number'] as String? ?? json['bookingNumber'] as String?;
+    final rawBookingNum = json['orderNumber'] as String? ?? json['booking_number'] as String? ?? json['bookingNumber'] as String?;
     final bookingNumber = (rawBookingNum != null && rawBookingNum.trim().isNotEmpty)
-        ? rawBookingNum.trim()
-        : (id.length >= 8 ? '#${id.substring(0, 8).toUpperCase()}' : (id.isNotEmpty ? '#${id.toUpperCase()}' : 'Booking'));
+        ? (rawBookingNum.trim().startsWith('#')
+            ? 'STQ-${rawBookingNum.trim().substring(1)}'
+            : (rawBookingNum.trim().startsWith('STQ-') ? rawBookingNum.trim() : 'STQ-${rawBookingNum.trim()}'))
+        : (id.length >= 8 ? 'STQ-${id.substring(0, 8).toUpperCase()}' : (id.isNotEmpty ? 'STQ-${id.toUpperCase()}' : 'STQ-BOOKING'));
 
     final customerId = json['customer_id'] as String? ??
         json['customerId'] as String? ??

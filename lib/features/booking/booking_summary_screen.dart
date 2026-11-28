@@ -9,6 +9,8 @@ import 'package:starq_app/features/vehicles/domain/vehicle.dart' as dv;
 import 'package:starq_app/core/config/env_config.dart';
 import 'package:starq_app/features/points/points_repository.dart';
 import 'package:starq_app/features/auth/presentation/auth_provider.dart';
+import 'package:starq_app/core/utils/ist_date_time.dart';
+import 'package:starq_app/features/rewards/data/rewards_repository.dart';
 
 class BookingSummaryScreen extends StatefulWidget {
   final Map<String, dynamic>? data;
@@ -25,6 +27,8 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
   // Vehicle added from this screen (when the user had none for this service type).
   dv.Vehicle? _addedVehicle;
   Future<void> Function()? _continueToPayment;
+  int _pointsBalance = 0;
+  bool _redeemPointsSelected = false;
 
   @override
   void dispose() {
@@ -36,6 +40,9 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
   void initState() {
     super.initState();
     _checkoutIdempotencyKey = 'starq_idem_${DateTime.now().millisecondsSinceEpoch}';
+    RewardsRepository().load().then((acc) {
+      if (mounted) setState(() => _pointsBalance = acc.totalBalance);
+    }).catchError((_) {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final provider = Provider.of<BookingProvider>(context, listen: false);
       final rawVId = widget.data?['vehicleId'] as String?;
@@ -97,14 +104,20 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
         : (servicePrice != null
             ? (int.tryParse(servicePrice.toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 0)
             : 0);
+    final addonsVal = quote != null ? quote.addonsTotal.toInt() : 0;
+    final subtotal = priceValue + addonsVal;
     const convenienceFee = 0;
-    final total = quote != null
-        ? quote.total.toInt()
-        : priceValue;
-    final points = pointsForAmount(total);
 
-    final dateStr = date != null
-        ? '${date.day} ${_monthShort(date.month)}, ${date.year}'
+    // Dynamic 30% maximum discount rule (1 point = ₹1)
+    final maxDiscountAllowed = (subtotal * 30) ~/ 100;
+    final maxRedeemable = _pointsBalance < maxDiscountAllowed ? _pointsBalance : maxDiscountAllowed;
+    final discountAmount = _redeemPointsSelected ? maxRedeemable : 0;
+    final finalPayableTotal = (subtotal + convenienceFee - discountAmount) < 0 ? 0 : (subtotal + convenienceFee - discountAmount);
+    final points = pointsForAmount(finalPayableTotal);
+
+    final scheduledDate = date != null ? IstDateTime.toIst(date) : null;
+    final dateStr = scheduledDate != null
+        ? '${scheduledDate.day} ${_monthShort(scheduledDate.month)}, ${scheduledDate.year}'
         : 'Not selected';
 
     return Scaffold(
@@ -170,6 +183,15 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                       const SizedBox(height: 8),
                       _priceRow('add-ons', '₹${quote.addonsTotal.toInt()}'),
                     ],
+                    if (discountAmount > 0) ...[
+                      const SizedBox(height: 8),
+                      _priceRow(
+                        'STARQ points discount (30% max)',
+                        '-₹$discountAmount',
+                        color: const Color(0xFF15803D),
+                        isBold: true,
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     _priceRow('convenience fee', '₹$convenienceFee'),
                     const Divider(height: 24),
@@ -177,12 +199,112 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text('Total', style: AppTextStyles.subheading),
-                        Text('₹$total',
+                        Text('₹$finalPayableTotal',
                             style: AppTextStyles.subheading
                                 .copyWith(color: AppColors.primary)),
                       ],
                     ),
                     const SizedBox(height: 16),
+                    // STARQ Points Checkout Redemption Card
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: _pointsBalance > 0 ? const Color(0xFFF0FDF4) : Colors.grey.shade50,
+                        border: Border.all(
+                          color: _redeemPointsSelected
+                              ? const Color(0xFF16A34A)
+                              : (_pointsBalance > 0 ? const Color(0xFFBBF7D0) : Colors.grey.shade200),
+                          width: _redeemPointsSelected ? 1.5 : 1,
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.stars_rounded,
+                                color: _pointsBalance > 0 ? const Color(0xFF15803D) : Colors.amber.shade700,
+                                size: 26,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Redeem STARQ Points (1 pt = ₹1)',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13,
+                                        color: _pointsBalance > 0 ? const Color(0xFF166534) : AppColors.textDark,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Balance: $_pointsBalance pts • Max 30% discount: ₹$maxDiscountAllowed',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: _pointsBalance > 0 ? const Color(0xFF15803D) : Colors.grey.shade600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (maxRedeemable > 0)
+                                Switch.adaptive(
+                                  value: _redeemPointsSelected,
+                                  activeColor: const Color(0xFF16A34A),
+                                  onChanged: (val) {
+                                    setState(() {
+                                      _redeemPointsSelected = val;
+                                    });
+                                  },
+                                )
+                              else
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.grey.shade200,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    _pointsBalance <= 0 ? '0 pts' : 'Need more pts',
+                                    style: TextStyle(fontSize: 10, color: Colors.grey.shade600, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          if (_redeemPointsSelected && discountAmount > 0) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFDCFCE7),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.check_circle_outline, size: 14, color: Color(0xFF15803D)),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'Applying $discountAmount points for ₹$discountAmount discount',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF15803D),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -220,59 +342,6 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                                   ),
                                 ),
                               ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade50,
-                        border: Border.all(color: Colors.grey.shade200),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.stars_outlined, color: Colors.grey.shade500),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Redeem STARQ Points',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 13,
-                                    color: Colors.grey.shade700,
-                                  ),
-                                ),
-                                Text(
-                                  '1 pt = ₹1 (up to 30% off) • Coming soon at checkout',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: Colors.grey.shade500,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: Colors.grey.shade200,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              'Coming Soon',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.grey.shade600,
-                              ),
                             ),
                           ),
                         ],
@@ -352,7 +421,16 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                     return;
                   }
 
-                  final date = dataParams['date'] as DateTime? ?? DateTime.now();
+                  final date = dataParams['date'] as DateTime? ?? DateTime.now().toUtc();
+                  if (date.toUtc().isBefore(DateTime.now().toUtc()) || date.toUtc().isAtSameMomentAs(DateTime.now().toUtc())) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Cannot book a service slot in the past. Please select an upcoming date and time.'),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                    return;
+                  }
 
                   String? serviceId = (dataParams['serviceId'] as String?)?.trim();
                   if (serviceId == null || serviceId.isEmpty) {
@@ -413,6 +491,7 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                       serviceId: serviceId,
                       vehicleCategory: vehicleCategory,
                       idempotencyKey: _checkoutIdempotencyKey,
+                      pointsToRedeem: _redeemPointsSelected ? discountAmount : 0,
                     );
                     if (!context.mounted) return;
 
@@ -429,7 +508,7 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                     final orderId = bookingRes['orderId'].toString();
                     final bookingMap = bookingRes['booking'] is Map ? bookingRes['booking'] as Map : const {};
                     // Always charge the amount the server put on the Razorpay order.
-                    final payAmount = ((bookingMap['totalAmount'] as num?)?.toDouble() ?? quote?.total ?? total.toDouble());
+                    final payAmount = ((bookingMap['totalAmount'] as num?)?.toDouble() ?? finalPayableTotal.toDouble());
 
                     // Development only: server has no Razorpay keys and returned a mock order.
                     if (orderId.startsWith('order_mock_')) {
@@ -440,7 +519,15 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                       );
                       if (!context.mounted) return;
                       if (ok) {
-                        context.go('/order-confirmed', extra: {'bookingId': bookingMap['id']?.toString(), 'amount': payAmount});
+                        context.go('/order-confirmed', extra: {
+                          'bookingId': bookingMap['id']?.toString(),
+                          'amount': payAmount,
+                          'date': date,
+                          'timeSlot': dataParams['time']?.toString() ?? time,
+                          'vehicleTitle': vehicleDisplayText,
+                          'serviceTitle': serviceTitle,
+                          'addressStr': locationAddress.isNotEmpty ? locationAddress : locationLabel,
+                        });
                       } else {
                         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                           content: Text(provider.error ?? 'Payment could not be completed'),
@@ -453,7 +540,11 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                     // Use the key the SERVER is configured with, so app and server never mismatch (test vs live).
                     final serverKey = bookingRes['razorpayKeyId']?.toString();
                     final keyId = (serverKey != null && serverKey.isNotEmpty) ? serverKey : EnvConfig.razorpayKeyId;
-                    final me = Provider.of<AuthProvider>(context, listen: false).currentUser;
+                    AuthProvider? auth;
+                    try {
+                      auth = Provider.of<AuthProvider>(context, listen: false);
+                    } catch (_) {}
+                    final me = auth?.currentUser;
 
                     _paymentService?.dispose();
                     final paymentService = PaymentService();
@@ -468,7 +559,15 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                       if (mounted) setState(() => _isSubmitting = false);
                       if (!context.mounted) return;
                       if (ok) {
-                        context.go('/order-confirmed', extra: {'bookingId': bookingMap['id']?.toString(), 'amount': payAmount});
+                        context.go('/order-confirmed', extra: {
+                          'bookingId': bookingMap['id']?.toString(),
+                          'amount': payAmount,
+                          'date': date,
+                          'timeSlot': dataParams['time']?.toString() ?? time,
+                          'vehicleTitle': vehicleDisplayText,
+                          'serviceTitle': serviceTitle,
+                          'addressStr': locationAddress.isNotEmpty ? locationAddress : locationLabel,
+                        });
                       } else {
                         showDialog(
                           context: context,
@@ -562,12 +661,24 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
     );
   }
 
-  Widget _priceRow(String label, String value) {
+  Widget _priceRow(String label, String value, {Color? color, bool isBold = false}) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: AppTextStyles.body),
-        Text(value, style: const TextStyle(color: AppColors.textDark)),
+        Text(
+          label,
+          style: AppTextStyles.body.copyWith(
+            color: color,
+            fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+          ),
+        ),
+        Text(
+          value,
+          style: TextStyle(
+            color: color ?? AppColors.textDark,
+            fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+          ),
+        ),
       ],
     );
   }

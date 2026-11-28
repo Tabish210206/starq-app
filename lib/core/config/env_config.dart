@@ -2,7 +2,8 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter/foundation.dart';
 
 class EnvConfig {
-  static const String devLanUrl = 'http://127.0.0.1:3000/api/v1';
+  static const String devLanUrl = 'http://192.168.1.14:3000/api/v1';
+  static const String androidLoopbackUrl = 'http://127.0.0.1:3000/api/v1';
 
   static Future<void> init() async {
     try {
@@ -19,15 +20,15 @@ class EnvConfig {
   static String get apiBaseUrl {
     final url = dotenv.env['API_BASE_URL'];
     if (url != null && url.isNotEmpty) {
-      // If localhost is specified but running on physical Android device, use LAN IP
+      // For physical Android devices, resolve localhost to 127.0.0.1 (works with adb reverse)
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android && url.contains('localhost')) {
-        return devLanUrl;
+        return url.replaceAll('localhost', '127.0.0.1');
       }
       return url;
     }
     if (kReleaseMode) return 'https://api.yourproductiondomain.com/api/v1';
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return devLanUrl;
+      return androidLoopbackUrl;
     }
     return 'http://localhost:3000/api/v1';
   }

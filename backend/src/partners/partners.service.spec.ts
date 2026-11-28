@@ -11,6 +11,7 @@ describe('PartnersService', () => {
 
   const mockRewardsService = {
     awardReferralRewardIfEligible: jest.fn().mockResolvedValue({ awarded: true }),
+    awardBookingCompletionPoints: jest.fn().mockResolvedValue({ awarded: true, pointsAwarded: 25 }),
   };
 
   beforeEach(async () => {
@@ -32,7 +33,9 @@ describe('PartnersService', () => {
               update: jest.fn()
             },
             bookingStatusHistory: {
-              create: jest.fn()
+              create: jest.fn(),
+              findFirst: jest.fn(),
+              findMany: jest.fn(),
             },
             partnerLocation: {
               create: jest.fn()
@@ -66,6 +69,10 @@ describe('PartnersService', () => {
     jest.spyOn(prisma.partner, 'findUnique').mockResolvedValue({ id: 'p1', userId: 'u1' } as any);
     jest.spyOn(prisma.booking, 'findFirst').mockResolvedValue({ id: 'b1', partnerId: 'p1', status: 'PARTNER_ARRIVED' } as any);
 
+    jest.spyOn(prisma.bookingStatusHistory, 'findMany').mockResolvedValue([
+      { id: 'h1', notes: 'BEFORE_SERVICE_PHOTO:car1.jpg' },
+      { id: 'h2', notes: 'BEFORE_SERVICE_PHOTO:car2.jpg' },
+    ] as any);
     await service.updateBookingStatus('u1', 'b1', 'SERVICE_STARTED');
 
     expect(prisma.booking.update).toHaveBeenCalledWith({
@@ -78,6 +85,10 @@ describe('PartnersService', () => {
     jest.spyOn(prisma.partner, 'findUnique').mockResolvedValue({ id: 'p1', userId: 'u1' } as any);
     jest.spyOn(prisma.booking, 'findFirst').mockResolvedValue({ id: 'b1', partnerId: 'p1', status: 'SERVICE_COMPLETED' } as any);
 
+    jest.spyOn(prisma.bookingStatusHistory, 'findMany').mockResolvedValue([
+      { id: 'h3', notes: 'AFTER_SERVICE_PHOTO:after1.jpg' },
+      { id: 'h4', notes: 'AFTER_SERVICE_PHOTO:after2.jpg' },
+    ] as any);
     await service.updateBookingStatus('u1', 'b1', 'COMPLETED');
 
     expect(prisma.booking.update).toHaveBeenCalledWith({

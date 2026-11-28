@@ -1,4 +1,4 @@
-import { IsString, IsArray, IsOptional } from 'class-validator';
+import { IsString, IsArray, IsOptional, IsNumber } from 'class-validator';
 
 export class QuoteDto {
   @IsString()
@@ -15,4 +15,8 @@ export class QuoteDto {
   @IsArray()
   @IsOptional()
   addonIds?: string[];
+
+  @IsOptional()
+  @IsNumber()
+  pointsToRedeem?: number;
 }

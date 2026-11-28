@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { NotFoundException, ConflictException } from '@nestjs/common';
+import { NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { RewardsService } from './rewards.service';
 import { RewardsController } from './rewards.controller';
@@ -16,6 +16,7 @@ describe('RewardsModule', () => {
       update: jest.fn(),
     },
     pointsLedger: {
+      findFirst: jest.fn(),
       findMany: jest.fn(),
       count: jest.fn(),
       create: jest.fn(),
@@ -599,6 +600,221 @@ describe('RewardsModule', () => {
       expect(spy).toHaveBeenNthCalledWith(2, 'authed-user-123');
       expect(res1.referralCode).toBe('STARQMYCODE');
       expect(res2.referralCode).toBe('STARQMYCODE');
+    });
+  });
+
+  describe('awardBookingCompletionPoints', () => {
+    it('should award 5 points per ₹100 spent on completed booking', async () => {
+      mockPrisma.booking.findUnique.mockResolvedValue({
+        id: 'b-comp-1',
+        userId: 'user-comp',
+        status: 'COMPLETED',
+        totalAmount: 499,
+        payments: [{ status: 'captured', amount: 499 }],
+      });
+      mockPrisma.pointsLedger.findFirst.mockResolvedValue(null);
+      mockPrisma.pointsLedger.create.mockResolvedValue({});
+
+      const res = await service.awardBookingCompletionPoints('b-comp-1');
+
+      expect(res.awarded).toBe(true);
+      expect(res.pointsAwarded).toBe(24); // Math.floor(499 * 5 / 100) = 24
+      expect(mockPrisma.pointsLedger.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userId: 'user-comp',
+            points: 24,
+            type: 'earned_booking',
+            idempotencyKey: 'booking_completion_b-comp-1',
+          }),
+        }),
+      );
+    });
+
+    it('should prevent duplicate points award for already rewarded booking', async () => {
+      mockPrisma.booking.findUnique.mockResolvedValue({
+        id: 'b-comp-1',
+        userId: 'user-comp',
+        status: 'COMPLETED',
+        totalAmount: 499,
+        payments: [{ status: 'captured', amount: 499 }],
+      });
+      mockPrisma.pointsLedger.findFirst.mockResolvedValue({ id: 'existing-ledger' });
+
+      const res = await service.awardBookingCompletionPoints('b-comp-1');
+
+      expect(res.awarded).toBe(false);
+      expect(res.reason).toMatch(/already awarded/i);
+      expect(mockPrisma.pointsLedger.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('awardReviewReward', () => {
+    it('should award 10 review points exactly once', async () => {
+      mockPrisma.pointsLedger.findFirst.mockResolvedValue(null);
+      mockPrisma.pointsLedger.create.mockResolvedValue({});
+
+      const res = await service.awardReviewReward('user-rev', 'b-rev-1', 'rev-1');
+
+      expect(res.awarded).toBe(true);
+      expect(res.pointsAwarded).toBe(10);
+      expect(mockPrisma.pointsLedger.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userId: 'user-rev',
+            points: 10,
+            type: 'earned_review',
+            idempotencyKey: 'review_reward_b-rev-1',
+          }),
+        }),
+      );
+    });
+
+    it('should reject duplicate review reward', async () => {
+      mockPrisma.pointsLedger.findFirst.mockResolvedValue({ id: 'existing-rev-ledger' });
+
+      const res = await service.awardReviewReward('user-rev', 'b-rev-1', 'rev-1');
+
+      expect(res.awarded).toBe(false);
+      expect(res.reason).toMatch(/already credited/i);
+    });
+  });
+
+  describe('GET /rewards full account endpoint', () => {
+    const mockReq = { user: { id: 'authed-user-123' } };
+    it('should return canonical RewardAccount payload matching Flutter repository model', async () => {
+      jest.spyOn(service, 'getPointsSummary').mockResolvedValue({
+        balance: 150,
+        expiringPoints: 25,
+        expiringOn: '2026-12-01T00:00:00.000Z',
+        expiredPointsTotal: 0,
+      });
+      jest.spyOn(service, 'getPointsHistory').mockResolvedValue({
+        history: [
+          {
+            id: 'entry-1',
+            points: 24,
+            type: 'earned_booking',
+            description: 'STARQ Points earned for completed booking #STQ-12345678',
+            bookingId: 'b-1',
+            expiresAt: '2026-12-01T00:00:00.000Z',
+            createdAt: '2026-11-14T10:00:00.000Z',
+          },
+        ],
+        total: 1,
+      });
+
+      const res = await controller.getRewardAccount(mockReq);
+
+      expect(res.success).toBe(true);
+      expect(res.data.total_balance).toBe(150);
+      expect(res.data.balance).toBe(150);
+      expect(res.data.transactions).toHaveLength(1);
+      expect(res.data.transactions[0].points_delta).toBe(24);
+      expect(res.data.rewards.length).toBeGreaterThan(0);
+    });
+  });
+
+
+  describe('Redeem Rewards Endpoint (POST /rewards/redeem)', () => {
+    it('should successfully redeem a voucher when points balance is sufficient', async () => {
+      // User has 100 points
+      jest.spyOn(service, 'getPointsSummary')
+        .mockResolvedValueOnce({
+          balance: 100,
+          expiringPoints: 0,
+          expiringOn: null,
+          expiredPointsTotal: 0,
+        })
+        .mockResolvedValueOnce({
+          balance: 50,
+          expiringPoints: 0,
+          expiringOn: null,
+          expiredPointsTotal: 0,
+        });
+
+      (mockPrisma.pointsLedger.findFirst as jest.Mock).mockResolvedValue(null);
+      (mockPrisma.pointsLedger.create as jest.Mock).mockResolvedValue({
+        id: 'ledger-redeem-1',
+        userId: 'user-1',
+        points: -50,
+        type: 'redeemed_voucher',
+      });
+
+      const res = await service.redeemReward('user-1', 'rew_discount_50', 'idemp_key_1');
+
+      expect(res.success).toBe(true);
+      expect(res.rewardName).toBe('₹50 Wash Voucher');
+      expect(res.discountAmount).toBe(50);
+      expect(res.pointsDeducted).toBe(50);
+      expect(res.newBalance).toBe(50);
+      expect(res.voucherCode.startsWith('STQ-')).toBe(true);
+      expect(mockPrisma.pointsLedger.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userId: 'user-1',
+            points: -50,
+            type: 'redeemed_voucher',
+          }),
+        }),
+      );
+    });
+
+    it('should reject redemption when points balance is insufficient', async () => {
+      // User has only 20 points, voucher costs 50
+      jest.spyOn(service, 'getPointsSummary').mockResolvedValue({
+        balance: 20,
+        expiringPoints: 0,
+        expiringOn: null,
+        expiredPointsTotal: 0,
+      });
+
+      await expect(
+        service.redeemReward('user-1', 'rew_discount_50'),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should reject unknown reward IDs', async () => {
+      await expect(
+        service.redeemReward('user-1', 'invalid_reward_id'),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should be idempotent and not double-debit points', async () => {
+      jest.spyOn(service, 'getPointsSummary').mockResolvedValue({
+        balance: 50,
+        expiringPoints: 0,
+        expiringOn: null,
+        expiredPointsTotal: 0,
+      });
+
+      // Entry already exists with this idempotency key
+      (mockPrisma.pointsLedger.findFirst as jest.Mock).mockResolvedValue({
+        id: 'existing-entry',
+        points: -50,
+      });
+
+      const res = await service.redeemReward('user-1', 'rew_discount_50', 'cached_key_123');
+      expect(res.success).toBe(true);
+      expect(res.pointsDeducted).toBe(50);
+      expect(mockPrisma.pointsLedger.create).not.toHaveBeenCalled();
+    });
+
+    it('controller endpoint POST /rewards/redeem delegates correctly to service', async () => {
+      const mockReq = { user: { id: 'authed-user-123' } };
+      jest.spyOn(service, 'redeemReward').mockResolvedValue({
+        success: true,
+        voucherCode: 'STQ-ABC123',
+        rewardName: '₹50 Wash Voucher',
+        discountAmount: 50,
+        pointsDeducted: 50,
+        newBalance: 100,
+      });
+
+      const res = await controller.redeemReward(mockReq, { reward_id: 'rew_discount_50' });
+      expect(res.success).toBe(true);
+      expect(res.voucherCode).toBe('STQ-ABC123');
+      expect(service.redeemReward).toHaveBeenCalledWith('authed-user-123', 'rew_discount_50', undefined);
     });
   });
 });

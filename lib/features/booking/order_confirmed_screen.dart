@@ -10,7 +10,8 @@ import 'package:intl/intl.dart';
 class OrderConfirmedScreen extends StatelessWidget {
   final String? bookingId;
   final double? amount;
-  const OrderConfirmedScreen({super.key, this.bookingId, this.amount});
+  final Map<String, dynamic>? data;
+  const OrderConfirmedScreen({super.key, this.bookingId, this.amount, this.data});
 
   @override
   Widget build(BuildContext context) {
@@ -18,17 +19,28 @@ class OrderConfirmedScreen extends StatelessWidget {
     final garage = context.watch<GarageProvider>();
 
     final vehicle = bookingFlow.vehicle ?? garage.selected;
-    final vehicleTitle = vehicle != null
-        ? '${vehicle.displayName} (${vehicle.registrationNumber.isNotEmpty ? vehicle.registrationNumber : "Registered"})'
-        : 'Registered Vehicle';
+    final vehicleTitle = data?['vehicleTitle']?.toString() ??
+        (vehicle != null
+            ? '${vehicle.displayName} (${vehicle.registrationNumber.isNotEmpty ? vehicle.registrationNumber : "Registered"})'
+            : 'Registered Vehicle');
 
-    final serviceTitle = bookingFlow.service?.name ?? 'Professional Doorstep Wash';
-    final dateStr = bookingFlow.date != null
-        ? DateFormat('EEE, d MMM yyyy').format(bookingFlow.date!)
-        : DateFormat('EEE, d MMM yyyy').format(DateTime.now());
-    final timeStr = bookingFlow.timeSlot ?? '02:00 PM - 03:00 PM';
+    final serviceTitle = data?['serviceTitle']?.toString() ??
+        bookingFlow.service?.name ??
+        'Professional Doorstep Wash';
 
-    final addressStr = bookingFlow.address?.fullAddress ?? 'Your selected service address';
+    final scheduledDate = (data?['date'] is DateTime)
+        ? data!['date'] as DateTime
+        : (bookingFlow.date ?? DateTime.now());
+    final dateStr = DateFormat('EEE, d MMM yyyy').format(scheduledDate.toLocal());
+
+    final timeStr = data?['timeSlot']?.toString() ??
+        data?['time']?.toString() ??
+        bookingFlow.timeSlot ??
+        'Scheduled Slot';
+
+    final addressStr = data?['addressStr']?.toString() ??
+        bookingFlow.address?.fullAddress ??
+        'Your selected service address';
 
     final id = bookingId ?? '';
     final bookingRef = id.length >= 8 ? 'STQ-${id.substring(0, 8).toUpperCase()}' : 'STQ-PENDING';

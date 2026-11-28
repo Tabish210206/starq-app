@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+import 'package:starq_app/features/providers/booking_provider.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -131,6 +133,71 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {}
+  }
+
+  Future<void> _cancelBooking(BuildContext context) async {
+    if (_full == null) return;
+    final cutoff = _full!.scheduledDate.subtract(const Duration(minutes: 90));
+    final now = DateTime.now();
+    final bool canCancel = now.isBefore(cutoff);
+
+    if (!canCancel) {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Cancellation Window Closed'),
+          content: const Text(
+            'Bookings can only be cancelled more than 90 minutes before scheduled start time.\n\nSince less than 90 minutes remain, cancellation is no longer available.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cancel Booking?'),
+        content: Text(
+          'Are you sure you want to cancel booking ' + _full!.bookingNumber + '?\n\nIf you have already paid, your refund request will be submitted for administrative review.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep Booking')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('Cancel Booking'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+    if (!mounted) return;
+
+    final bp = context.read<BookingProvider>();
+    final success = await bp.cancelBooking(_full!.id, reason: 'Customer requested cancellation from Live Tracking');
+    if (!context.mounted) return;
+    if (success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Booking cancelled successfully.'),
+          backgroundColor: Colors.green,
+        ),
+      );
+      _pollTimer?.cancel();
+      context.go('/bookings');
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(bp.error ?? 'Could not cancel booking.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   @override
@@ -373,7 +440,84 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                     ),
                     if (dest != null) Text(dest.fullAddress, style: AppTextStyles.body.copyWith(fontSize: 12.5)),
                   ],
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
+                  if (_full != null &&
+                      (_full!.status == BookingStatus.confirmed ||
+                       _full!.status == BookingStatus.pendingPayment ||
+                       _full!.status == BookingStatus.partnerAssigned ||
+                       _full!.status == BookingStatus.assignmentPending)) ...[
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.red,
+                        side: const BorderSide(color: Colors.red),
+                        minimumSize: const Size.fromHeight(44),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: () => _cancelBooking(context),
+                      icon: const Icon(Icons.cancel_outlined, size: 18),
+                      label: const Text('Cancel Booking', style: TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (_full != null && _full!.isCompleted) ...[
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFFBEB),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFFFDE68A)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.star_rounded, color: Color(0xFFD97706), size: 24),
+                              const SizedBox(width: 8),
+                              const Expanded(
+                                child: Text(
+                                  'Wash Completed! Rate Your Service',
+                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF92400E)),
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF59E0B),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: const Text(
+                                  '+10 pts',
+                                  style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Earn 10 STARQ Points by rating your service partner experience.',
+                            style: TextStyle(fontSize: 12.5, color: Color(0xFF78350F)),
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFD97706),
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                              ),
+                              icon: const Icon(Icons.rate_review, size: 18),
+                              label: const Text('Rate Partner (+10 pts)', style: TextStyle(fontWeight: FontWeight.bold)),
+                              onPressed: () => context.push('/booking-details', extra: _full!.id),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
                   AppButton(
                     text: 'Need help with this booking?',
                     outlined: true,

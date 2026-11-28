@@ -44,14 +44,14 @@ final List<Service> kApprovedDefaultCatalog = [
     name: 'Bucket Wash',
     description: 'A quick and thorough manual wash using bucket and soap. Perfect for regular upkeep and everyday grime.',
     category: 'BIKE',
-    variants: [ServiceVariant(id: 'b0000005-0000-4000-8000-000000000005', name: 'Default', price: 299, durationMins: 20)],
+    variants: [ServiceVariant(id: 'b0000005-0000-4000-8000-000000000005', name: 'Default', price: 199, durationMins: 20)],
   ),
   Service(
     id: 'a0000006-0000-4000-8000-000000000006',
     name: 'Pressure Wash',
     description: 'High-pressure water jet wash that removes tough dirt and grime from every corner of the bike.',
     category: 'BIKE',
-    variants: [ServiceVariant(id: 'b0000006-0000-4000-8000-000000000006', name: 'Default', price: 399, durationMins: 30)],
+    variants: [ServiceVariant(id: 'b0000006-0000-4000-8000-000000000006', name: 'Default', price: 299, durationMins: 30)],
   ),
   Service(
     id: '9eaa3c73-830c-402f-afae-106488ec19c6',
@@ -169,6 +169,104 @@ class BookingProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> fetchBookingById(String id) async {
+    _isLoading = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final response = await _apiClient.get('/bookings/$id');
+      final dynamic rawDetail = response.data;
+      if (rawDetail is Map) {
+        final detailMap = rawDetail['data'] is Map
+            ? rawDetail['data'] as Map
+            : (rawDetail['booking'] is Map ? rawDetail['booking'] as Map : rawDetail);
+        if (detailMap['id'] != null) {
+          _activeBooking = bm.Booking.fromJson(
+            Map<String, dynamic>.from(detailMap),
+          );
+        }
+      }
+    } catch (e) {
+      _error = e.toString();
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<Map<String, dynamic>?> checkReviewStatus(String bookingId) async {
+    try {
+      final res = await _apiClient.get('/reviews/booking/$bookingId');
+      if (res.data is Map) {
+        return Map<String, dynamic>.from(res.data as Map);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  List<Map<String, dynamic>> _pendingReviews = [];
+  List<Map<String, dynamic>> get pendingReviews => _pendingReviews;
+  bool _isLoadingPendingReviews = false;
+  bool get isLoadingPendingReviews => _isLoadingPendingReviews;
+
+  Future<void> fetchPendingReviews() async {
+    _isLoadingPendingReviews = true;
+    notifyListeners();
+    try {
+      final res = await _apiClient.get('/reviews/pending');
+      if (res.data is List) {
+        _pendingReviews = (res.data as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {} finally {
+      _isLoadingPendingReviews = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> cancelBooking(String bookingId, {String? reason}) async {
+    _isLoading = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final res = await _apiClient.patch('/bookings/$bookingId/cancel', data: {
+        'reason': reason ?? 'Cancelled by customer',
+      });
+      if (res.statusCode == 200 || (res.data is Map && res.data['success'] == true)) {
+        await fetchBookingById(bookingId);
+        return true;
+      }
+      return false;
+    } catch (e) {
+      _error = e is AppException ? e.message : e.toString();
+      return false;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> submitReview(String bookingId, int rating, String? comment) async {
+    try {
+      final res = await _apiClient.post('/reviews', data: {
+        'bookingId': bookingId,
+        'rating': rating,
+        'comment': comment?.trim() ?? '',
+      });
+      final ok = res.statusCode == 200 || res.statusCode == 201 || (res.data is Map && res.data['success'] == true);
+      if (ok) {
+        _pendingReviews.removeWhere((item) => item['id'] == bookingId || item['bookingId'] == bookingId);
+        notifyListeners();
+      }
+      return ok;
+    } catch (e) {
+      _error = e is AppException ? e.message : e.toString();
+      return false;
+    }
+  }
+
   Future<void> fetchCatalog({String? vehicleCategory}) async {
     _isLoading = true;
     _error = null;
@@ -198,6 +296,7 @@ class BookingProvider extends ChangeNotifier {
     String? vehicleId,
     String? serviceId,
     String? vehicleCategory,
+    int? pointsToRedeem,
   }) async {
     final effectiveServiceId = serviceId ?? _selectedService?.id;
     if (effectiveServiceId == null) return false;
@@ -242,6 +341,9 @@ class BookingProvider extends ChangeNotifier {
       if (vehicleCategory != null && vehicleCategory.isNotEmpty) {
         payload['vehicleCategory'] = vehicleCategory;
       }
+      if (pointsToRedeem != null && pointsToRedeem > 0) {
+        payload['pointsToRedeem'] = pointsToRedeem;
+      }
 
       final response = await _apiClient.post('/pricing/quote', data: payload);
       _currentQuote = Quote.fromJson(response.data);
@@ -262,6 +364,7 @@ class BookingProvider extends ChangeNotifier {
     String? serviceId,
     String? vehicleCategory,
     String? idempotencyKey,
+    int? pointsToRedeem,
   }) async {
     final effectiveServiceId = (serviceId != null && serviceId.trim().isNotEmpty)
         ? serviceId.trim()
@@ -310,6 +413,9 @@ class BookingProvider extends ChangeNotifier {
       if (idempotencyKey != null && idempotencyKey.trim().isNotEmpty) {
         payload['idempotencyKey'] = idempotencyKey.trim();
       }
+      if (pointsToRedeem != null && pointsToRedeem > 0) {
+        payload['pointsToRedeem'] = pointsToRedeem;
+      }
 
       final response = await _apiClient.post('/bookings', data: payload);
       return response.data as Map<String, dynamic>;
@@ -330,7 +436,7 @@ class BookingProvider extends ChangeNotifier {
         'razorpay_payment_id': paymentId,
         'razorpay_signature': signature,
       });
-      return response.data is Map && response.data['success'] == true;
+      return response.data is Map && (response.data['success'] == true || response.data['orderId'] != null || response.data['id'] != null || response.data['bookingId'] != null);
     } on AppException catch (e) {
       _error = e.message;
       return false;

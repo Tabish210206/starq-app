@@ -1,8 +1,16 @@
 import 'package:flutter/foundation.dart';
+import 'package:dio/dio.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/network/api_client.dart';
 import '../booking/domain/booking_model.dart' as bm;
 import '../support/complaint_model.dart';
+
+enum AdminPriority {
+  overdue,
+  red,    // <= 24h
+  yellow, // > 24h && <= 48h
+  green,  // > 48h (49h+)
+}
 
 /// Admin view of a booking: parsed booking + raw fields the customer app doesn't need.
 class AdminBooking {
@@ -16,6 +24,52 @@ class AdminBooking {
   final String? partnerPhone;
   final String paymentStatus;
   final List<String> addons;
+
+  bool get isUnassigned => partnerId == null || partnerId!.isEmpty;
+
+  AdminPriority get priority {
+    final now = DateTime.now().toUtc();
+    final scheduledUtc = booking.scheduledDate.toUtc();
+    final diff = scheduledUtc.difference(now);
+    if (diff.isNegative) {
+      return AdminPriority.overdue;
+    }
+    final hours = diff.inMinutes / 60.0;
+    if (hours <= 24.0) {
+      return AdminPriority.red;
+    } else if (hours <= 48.0) {
+      return AdminPriority.yellow;
+    } else {
+      return AdminPriority.green;
+    }
+  }
+
+  bool get isOverdue => isUnassigned && priority == AdminPriority.overdue;
+  bool get isUrgentRed => isUnassigned && priority == AdminPriority.red;
+  bool get isAttentionYellow => isUnassigned && priority == AdminPriority.yellow;
+  bool get isNormalGreen => isUnassigned && priority == AdminPriority.green;
+
+  bool get isUnassignedUrgent => isOverdue || isUrgentRed;
+
+  String get timeRemainingText {
+    final now = DateTime.now().toUtc();
+    final scheduledUtc = booking.scheduledDate.toUtc();
+    final diff = scheduledUtc.difference(now);
+    if (diff.isNegative) {
+      final passed = diff.abs();
+      final hours = passed.inHours;
+      final mins = passed.inMinutes % 60;
+      final label = hours > 0 ? '${hours}h ${mins}m' : '${mins}m';
+      return 'Overdue by $label (Action required)';
+    }
+    final hours = diff.inHours;
+    final mins = diff.inMinutes % 60;
+    if (hours > 0) {
+      return '${hours}h ${mins}m remaining';
+    } else {
+      return '${mins}m remaining';
+    }
+  }
 
   AdminBooking({
     required this.booking,
@@ -81,6 +135,8 @@ class AdminPartner {
   final int activeJobs;
   final int completedJobs;
   final double rating;
+  final bool isAvailableForSlot;
+  final String? conflictReason;
 
   AdminPartner({
     required this.id,
@@ -93,6 +149,8 @@ class AdminPartner {
     required this.completedJobs,
     required this.rating,
     this.serviceArea,
+    this.isAvailableForSlot = true,
+    this.conflictReason,
   });
 
   factory AdminPartner.fromJson(Map<String, dynamic> j) {
@@ -108,10 +166,12 @@ class AdminPartner {
       activeJobs: j['bookings'] is List ? (j['bookings'] as List).length : 0,
       completedJobs: (j['totalCompletedJobs'] as num?)?.toInt() ?? 0,
       rating: (j['rating'] as num?)?.toDouble() ?? 0,
+      isAvailableForSlot: j['isAvailableForSlot'] != false,
+      conflictReason: j['conflictReason']?.toString(),
     );
   }
 
-  bool get assignable => isActive && status != 'BUSY';
+  bool get assignable => isActive && isAvailableForSlot;
 }
 
 class AdminProvider extends ChangeNotifier {
@@ -129,6 +189,22 @@ class AdminProvider extends ChangeNotifier {
   List<AdminBooking> _requests = [];
   List<AdminBooking> get requests => _requests;
 
+  List<AdminBooking> get overdueRequests =>
+      _requests.where((r) => r.isOverdue).toList()
+        ..sort((a, b) => a.booking.scheduledDate.compareTo(b.booking.scheduledDate));
+
+  List<AdminBooking> get urgentRedRequests =>
+      _requests.where((r) => r.isUrgentRed).toList()
+        ..sort((a, b) => a.booking.scheduledDate.compareTo(b.booking.scheduledDate));
+
+  List<AdminBooking> get attentionYellowRequests =>
+      _requests.where((r) => r.isAttentionYellow).toList()
+        ..sort((a, b) => a.booking.scheduledDate.compareTo(b.booking.scheduledDate));
+
+  List<AdminBooking> get normalGreenRequests =>
+      _requests.where((r) => r.isNormalGreen).toList()
+        ..sort((a, b) => a.booking.scheduledDate.compareTo(b.booking.scheduledDate));
+
   List<AdminBooking> _bookings = [];
   List<AdminBooking> get bookings => _bookings;
   String _bookingFilter = '';
@@ -142,6 +218,41 @@ class AdminProvider extends ChangeNotifier {
   String _complaintFilter = '';
   String get complaintFilter => _complaintFilter;
 
+  List<dynamic> _applications = [];
+  List<dynamic> _allApplications = [];
+  String? _applicationsError;
+  String? get applicationsError => _applicationsError;
+  List<dynamic> get allApplications => _allApplications;
+  String _applicationFilter = '';
+  String get applicationFilter => _applicationFilter;
+
+  List<dynamic> get applications {
+    final active = _applicationFilter.trim();
+    if (active.isEmpty || active == 'ALL') {
+      return _allApplications.isNotEmpty ? _allApplications : _applications;
+    }
+    final src = _allApplications.isNotEmpty ? _allApplications : _applications;
+    return src.where((a) {
+      if (a is Map) return a['status'] == active;
+      return false;
+    }).toList();
+  }
+
+  int get pendingApplicationsCount {
+    final src = _allApplications.isNotEmpty ? _allApplications : _applications;
+    return src.where((a) {
+      if (a is Map) return a['status'] == 'PENDING_VERIFICATION';
+      return false;
+    }).length;
+  }
+
+  void setApplicationFilter(String filter) {
+    _applicationFilter = filter;
+    _applications = applications;
+    notifyListeners();
+  }
+
+
   String _msg(Object e) => e is AppException ? e.message : e.toString();
 
   Future<void> refreshAll() async {
@@ -154,6 +265,7 @@ class AdminProvider extends ChangeNotifier {
       fetchBookings(notify: false),
       fetchPartners(notify: false),
       fetchComplaints(notify: false),
+      fetchApplications(notify: false),
     ]);
     _isLoading = false;
     notifyListeners();
@@ -194,9 +306,12 @@ class AdminProvider extends ChangeNotifier {
   }
 
   /// Old name kept for compatibility.
-  Future<void> fetchPartners({bool notify = true}) async {
+  Future<void> fetchPartners({String? bookingId, bool notify = true}) async {
     try {
-      final res = await _apiClient.get('/admin/partners');
+      final res = await _apiClient.get(
+        '/admin/partners',
+        queryParameters: bookingId != null ? {'bookingId': bookingId} : null,
+      );
       _partners = (res.data as List).map((e) => AdminPartner.fromJson(Map<String, dynamic>.from(e as Map))).toList();
     } catch (e) {
       _error = _msg(e);
@@ -279,4 +394,133 @@ class AdminProvider extends ChangeNotifier {
           if (status != null) 'status': status,
         });
       });
+
+  Future<void> fetchApplications({String? filter, String? status, bool notify = true}) async {
+    if (filter != null) _applicationFilter = filter;
+    if (status != null) _applicationFilter = status;
+    if (notify) {
+      _isLoading = true;
+      _applicationsError = null;
+      notifyListeners();
+    }
+    try {
+      final response = await _apiClient.get('/admin/partner-applications');
+      final list = response.data is List ? (response.data as List) : [];
+      _allApplications = list;
+      _applications = applications;
+      _applicationsError = null;
+      debugPrint('[AdminProvider] fetchApplications success: total=${_allApplications.length}, filtered=${_applications.length}, filter=$_applicationFilter');
+    } catch (e, st) {
+      debugPrint('[AdminProvider] fetchApplications error: $e\n$st');
+      _applicationsError = _msg(e);
+      _error = _applicationsError;
+    } finally {
+      if (notify) {
+        _isLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>?> fetchApplicationDetails(String id) async {
+    try {
+      final response = await _apiClient.get('/admin/partner-applications/$id');
+      if (response.data is Map<String, dynamic>) {
+        return response.data as Map<String, dynamic>;
+      }
+      return Map<String, dynamic>.from(response.data as Map);
+    } catch (e) {
+      _error = _msg(e);
+      notifyListeners();
+      return null;
+    }
+  }
+
+  String getDocumentUrl(String applicationId, String docType) {
+    return '${_apiClient.dio.options.baseUrl}/admin/partner-applications/$applicationId/document/$docType';
+  }
+
+  Future<List<int>?> fetchApplicationDocumentBytes(String applicationId, String docType) async {
+    try {
+      final response = await _apiClient.get<List<int>>(
+        '/admin/partner-applications/$applicationId/document/$docType',
+        options: Options(responseType: ResponseType.bytes),
+      );
+      return response.data;
+    } catch (e) {
+      _error = _msg(e);
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<bool> approveApplication(String id) async {
+    try {
+      await _apiClient.patch('/admin/partner-applications/$id/approve');
+    } catch (e) {
+      _error = _msg(e);
+      _applicationsError = _error;
+      notifyListeners();
+      return false;
+    }
+    try {
+      await Future.wait([
+        fetchApplications(notify: false),
+        fetchPartners(notify: false),
+        fetchStats(notify: false),
+      ]);
+    } catch (_) {}
+    _applicationsError = null;
+    _error = null;
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> rejectApplication(String id, String rejectionReason) async {
+    try {
+      await _apiClient.patch(
+        '/admin/partner-applications/$id/reject',
+        data: {'rejectionReason': rejectionReason.trim()},
+      );
+    } catch (e) {
+      _error = _msg(e);
+      _applicationsError = _error;
+      notifyListeners();
+      return false;
+    }
+    try {
+      await Future.wait([
+        fetchApplications(notify: false),
+        fetchPartners(notify: false),
+        fetchStats(notify: false),
+      ]);
+    } catch (_) {}
+    _applicationsError = null;
+    _error = null;
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> suspendApplication(String id) async {
+    try {
+      await _apiClient.patch('/admin/partner-applications/$id/suspend');
+    } catch (e) {
+      _error = _msg(e);
+      _applicationsError = _error;
+      notifyListeners();
+      return false;
+    }
+    try {
+      await Future.wait([
+        fetchApplications(notify: false),
+        fetchPartners(notify: false),
+        fetchStats(notify: false),
+      ]);
+    } catch (_) {}
+    _applicationsError = null;
+    _error = null;
+    notifyListeners();
+    return true;
+  }
 }
+

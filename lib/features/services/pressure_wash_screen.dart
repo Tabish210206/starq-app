@@ -10,7 +10,7 @@ class PressureWashScreen extends StatelessWidget {
     return ServiceDetailTemplate(
       image: 'Bike_Pressure_Wash.png',
       title: 'Pressure Wash',
-      price: '₹399',
+      price: '₹299',
       duration: '30 min',
       rating: '4.8',
       serviceId: data?['serviceId'],

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:starq_app/core/widgets/custom_button.dart';
 import 'package:starq_app/app/theme/app_theme.dart';
+import 'package:starq_app/core/utils/ist_date_time.dart';
 
 class SelectDateTimeScreen extends StatefulWidget {
   final Map<String, dynamic>? data;
@@ -21,6 +22,10 @@ class _SelectDateTimeScreenState extends State<SelectDateTimeScreen> {
     '11:00 AM', '01:00 PM', '03:00 PM', '05:00 PM',
   ];
 
+  bool _isSlotInPast(String slot) {
+    return IstDateTime.isSlotInPast(_selectedDate, slot);
+  }
+
   List<DateTime?> _daysInMonth(DateTime month) {
     final first = DateTime(month.year, month.month, 1);
     final daysBefore = first.weekday - 1; // Monday = 0 offset
@@ -38,9 +43,20 @@ class _SelectDateTimeScreenState extends State<SelectDateTimeScreen> {
       );
       return;
     }
+
+    if (_isSlotInPast(_selectedTime!)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('The selected time slot has already passed. Please select an upcoming time slot.')),
+      );
+      return;
+    }
+
+    // Combine date and time into exact scheduled DateTime in UTC (Asia/Kolkata aware)
+    final scheduledUtc = IstDateTime.slotToUtc(_selectedDate!, _selectedTime!);
+
     final combined = {
       ...?widget.data,
-      'date': _selectedDate,
+      'date': scheduledUtc,
       'time': _selectedTime,
     };
     context.push('/choose-location', extra: combined);
@@ -125,10 +141,16 @@ class _SelectDateTimeScreenState extends State<SelectDateTimeScreen> {
                             _selectedDate!.year == day.year &&
                             _selectedDate!.month == day.month &&
                             _selectedDate!.day == day.day;
-                        final isPast = day
-                            .isBefore(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day));
+                        final isPast = IstDateTime.isDateInPast(day);
                         return GestureDetector(
-                          onTap: isPast ? null : () => setState(() => _selectedDate = day),
+                          onTap: isPast
+    ? null
+    : () => setState(() {
+          _selectedDate = day;
+          if (_selectedTime != null && _isSlotInPast(_selectedTime!)) {
+            _selectedTime = null;
+          }
+        }),
                           child: Container(
                             margin: const EdgeInsets.all(3),
                             decoration: BoxDecoration(
@@ -168,22 +190,33 @@ class _SelectDateTimeScreenState extends State<SelectDateTimeScreen> {
                       spacing: 10,
                       runSpacing: 10,
                       children: _timeSlots.map((slot) {
+                        final isSlotPast = _isSlotInPast(slot);
                         final selected = slot == _selectedTime;
                         return GestureDetector(
-                          onTap: () => setState(() => _selectedTime = slot),
+                          onTap: isSlotPast
+                              ? null
+                              : () => setState(() => _selectedTime = slot),
                           child: Container(
                             padding:
                                 const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                             decoration: BoxDecoration(
-                              color: selected ? AppColors.primary : Colors.white,
+                              color: isSlotPast
+                                  ? Colors.grey.shade100
+                                  : (selected ? AppColors.primary : Colors.white),
                               border: Border.all(
-                                  color: selected ? AppColors.primary : Colors.grey.shade300),
+                                  color: isSlotPast
+                                      ? Colors.grey.shade200
+                                      : (selected ? AppColors.primary : Colors.grey.shade300)),
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
                               slot,
                               style: TextStyle(
-                                  color: selected ? Colors.white : AppColors.textDark),
+                                color: isSlotPast
+                                    ? Colors.grey.shade400
+                                    : (selected ? Colors.white : AppColors.textDark),
+                                decoration: isSlotPast ? TextDecoration.lineThrough : null,
+                              ),
                             ),
                           ),
                         );

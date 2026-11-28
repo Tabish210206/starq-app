@@ -59,19 +59,19 @@ const List<Policy> starqPolicies = [
     summary: 'When you can cancel, and how refunds work.',
     sections: [
       PolicySection('1. Customer cancellations', [
-        'Before a partner is assigned: cancel free of charge.',
-        'After a partner is on the way: a small cancellation fee may apply to cover the partner\'s fuel and time.',
+        'You can cancel free of charge if more than 90 minutes remain before your scheduled service start time.',
+        'At exactly 90 minutes or less before service, cancellations are strictly blocked in the app.',
         'Once the service has started, the booking cannot be cancelled in the app.',
       ]),
       PolicySection('2. Refund processing', [
-        'Eligible cancellations are marked "Refund pending" and reviewed by our operations team.',
+        'Eligible cancellations for paid bookings are marked "Refund pending" and submitted for administrative review.',
         'Approved refunds go back to your original payment method via Razorpay, usually within 5–7 business days.',
       ]),
       PolicySection('3. Failed payments', [
         'If money is debited but the booking shows as failed, Razorpay automatically reverses it within 3–5 business days.',
       ]),
       PolicySection('4. Rescheduling', [
-        'To change your time slot, cancel the booking (if eligible for free cancellation) and create a new one, or contact support.',
+        'To change your time slot, cancel the booking (if more than 90 minutes remain) and create a new one, or contact support.',
       ]),
       PolicySection('5. Disputes', [
         'If you disagree with a fee or a refund decision, raise a complaint within 24 hours.',
@@ -141,5 +141,5 @@ const List<FaqItem> starqFaqs = [
   FaqItem('When is my booking confirmed?', 'As soon as your payment succeeds. You will see "Confirmed" and get a notification.'),
   FaqItem('Money got debited but booking failed. What now?', 'Razorpay automatically reverses failed payments within 3–5 business days. If it doesn\'t, raise a complaint with category "Payment".'),
   FaqItem('Can I track my service partner?', 'Yes. Once a partner is assigned and on the way, open the booking and tap "Track partner".'),
-  FaqItem('How do I cancel?', 'Cancellation is free before a partner is assigned. Contact support or raise a complaint to cancel after that.'),
+  FaqItem('How do I cancel?', 'You can cancel your booking as long as more than 90 minutes remain before your scheduled service start time. Within 90 minutes, cancellation is strictly blocked.'),
 ];

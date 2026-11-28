@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+import 'package:starq_app/features/providers/booking_provider.dart';
 import 'package:starq_app/core/utils/formatters.dart';
 import 'package:starq_app/core/errors/app_exception.dart';
 import 'package:starq_app/features/booking/data/booking_repository.dart';
@@ -61,6 +63,68 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> {
           _error = errorMsg;
         });
       }
+    }
+  }
+
+  Future<void> _cancelBookingFromHistory(BuildContext context, Booking b) async {
+    final cutoff = b.scheduledDate.subtract(const Duration(minutes: 90));
+    final now = DateTime.now();
+    final bool canCancel = now.isBefore(cutoff);
+
+    if (!canCancel) {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Cancellation Window Closed'),
+          content: const Text(
+            'Bookings can only be cancelled more than 90 minutes before the scheduled start time.\n\nSince less than 90 minutes remain, cancellation is no longer available.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cancel Booking?'),
+        content: Text(
+          'Are you sure you want to cancel booking ' + b.bookingNumber + '?\n\nIf you have already paid, your refund request will be submitted for administrative review.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep Booking')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('Cancel Booking'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    final bp = context.read<BookingProvider>();
+    final success = await bp.cancelBooking(b.id, reason: 'Customer requested cancellation from My Bookings');
+    if (!context.mounted) return;
+    if (success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Booking cancelled successfully.'),
+          backgroundColor: Colors.green,
+        ),
+      );
+      _load();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(bp.error ?? 'Could not cancel booking.'),
+          backgroundColor: Colors.red,
+        ),
+      );
     }
   }
 
@@ -188,7 +252,10 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> {
                                 ),
                               ],
                             ),
-                            child: Row(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
                               children: [
                                 Container(
                                   width: 48,
@@ -258,7 +325,47 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> {
                                 ),
                               ],
                             ),
-                          ),
+                            if (b.status == BookingStatus.confirmed ||
+                                b.status == BookingStatus.pendingPayment ||
+                                b.status == BookingStatus.partnerAssigned ||
+                                b.status == BookingStatus.assignmentPending) ...[
+                              const SizedBox(height: 10),
+                              const Divider(height: 1),
+                              const SizedBox(height: 8),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    DateTime.now().isBefore(b.scheduledDate.subtract(const Duration(minutes: 90)))
+                                        ? 'Free cancellation available'
+                                        : 'Cancellation closed (90m cutoff)',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                      color: DateTime.now().isBefore(b.scheduledDate.subtract(const Duration(minutes: 90)))
+                                          ? const Color(0xFF166534)
+                                          : Colors.red.shade700,
+                                    ),
+                                  ),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.red,
+                                      side: BorderSide(color: Colors.red.shade300),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                      minimumSize: const Size(0, 30),
+                                      visualDensity: VisualDensity.compact,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                    ),
+                                    onPressed: () => _cancelBookingFromHistory(context, b),
+                                    icon: const Icon(Icons.cancel_outlined, size: 14),
+                                    label: const Text('Cancel', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                         ),
                       );
                     },

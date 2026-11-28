@@ -1,9 +1,12 @@
+import 'dart:typed_data';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:starq_app/core/utils/formatters.dart';
 import 'package:starq_app/app/theme/app_theme.dart';
 import 'package:starq_app/core/widgets/starq_logo.dart';
 import 'package:starq_app/features/auth/presentation/auth_provider.dart';
@@ -54,12 +57,14 @@ class AdminDashboardScreen extends StatefulWidget {
   State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
 }
 
-class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
+class _AdminDashboardScreenState extends State<AdminDashboardScreen> with SingleTickerProviderStateMixin {
+  late final TabController _tabController;
   Timer? _poll;
 
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 6, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) => context.read<AdminProvider>().refreshAll());
     _poll = Timer.periodic(const Duration(seconds: 45), (_) {
       if (!mounted) return;
@@ -72,6 +77,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   @override
   void dispose() {
+    _tabController.dispose();
     _poll?.cancel();
     super.dispose();
   }
@@ -80,61 +86,68 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   Widget build(BuildContext context) {
     final p = context.watch<AdminProvider>();
     final reqCount = p.requests.length;
-    final openComplaints = p.complaints.where((c) => c.status == 'OPEN' || c.status == 'IN_PROGRESS').length;
+    final openComplaints = p.complaints.where((c) => c.status == "OPEN" || c.status == "IN_PROGRESS").length;
+    final pendingApps = p.pendingApplicationsCount;
 
-    return DefaultTabController(
-      length: 5,
-      child: Scaffold(
-        backgroundColor: const Color(0xFFF7F7F8),
-        appBar: AppBar(
-          backgroundColor: Colors.white,
-          title: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const StarqLogo(height: 24),
-              const SizedBox(width: 8),
-              Text('Admin', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold, fontSize: 18)),
-            ],
-          ),
-          actions: [
-            IconButton(
-              tooltip: 'Refresh',
-              icon: p.isLoading
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.refresh),
-              onPressed: p.isLoading ? null : p.refreshAll,
-            ),
-            IconButton(
-              tooltip: 'Log out',
-              icon: const Icon(Icons.logout),
-              // Router redirects to /sign-in once the user is cleared.
-              onPressed: () => context.read<AuthProvider>().logout(),
-            ),
-          ],
-          bottom: TabBar(
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            labelColor: AppColors.primary,
-            indicatorColor: AppColors.primary,
-            unselectedLabelColor: AppColors.textLight,
-            tabs: [
-              const Tab(text: 'Overview'),
-              Tab(text: 'Requests${reqCount > 0 ? ' ($reqCount)' : ''}'),
-              const Tab(text: 'Bookings'),
-              Tab(text: 'Complaints${openComplaints > 0 ? ' ($openComplaints)' : ''}'),
-              const Tab(text: 'Partners'),
-            ],
-          ),
-        ),
-        body: const TabBarView(
+    return Scaffold(
+      backgroundColor: const Color(0xFFF7F7F8),
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            _OverviewTab(),
-            _RequestsTab(),
-            _BookingsTab(),
-            _ComplaintsTab(),
-            _PartnersTab(),
+            const StarqLogo(height: 24),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                "Admin",
+                style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold, fontSize: 18),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
+        actions: [
+          IconButton(
+            tooltip: "Refresh",
+            icon: p.isLoading
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.refresh),
+            onPressed: p.isLoading ? null : p.refreshAll,
+          ),
+          IconButton(
+            tooltip: "Log out",
+            icon: const Icon(Icons.logout),
+            onPressed: () => context.read<AuthProvider>().logout(),
+          ),
+        ],
+        bottom: TabBar(
+          controller: _tabController,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          labelColor: AppColors.primary,
+          indicatorColor: AppColors.primary,
+          unselectedLabelColor: AppColors.textLight,
+          tabs: [
+            const Tab(text: "Overview"),
+            Tab(text: pendingApps > 0 ? "Applications ($pendingApps)" : "Applications"),
+            Tab(text: reqCount > 0 ? "Requests ($reqCount)" : "Requests"),
+            const Tab(text: "Bookings"),
+            Tab(text: openComplaints > 0 ? "Complaints ($openComplaints)" : "Complaints"),
+            const Tab(text: "Partners"),
+          ],
+        ),
+      ),
+      body: TabBarView(
+        controller: _tabController,
+        children: const [
+          _OverviewTab(),
+          _ApplicationsTab(),
+          _RequestsTab(),
+          _BookingsTab(),
+          _ComplaintsTab(),
+          _PartnersTab(),
+        ],
       ),
     );
   }
@@ -182,7 +195,7 @@ class _OverviewTab extends StatelessWidget {
               physics: const NeverScrollableScrollPhysics(),
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
-              childAspectRatio: 1.55,
+              childAspectRatio: c.maxWidth < 360 ? 0.78 : 1.12,
               children: tiles
                   .map((t) => Container(
                         padding: const EdgeInsets.all(12),
@@ -229,9 +242,126 @@ class _OverviewTab extends StatelessWidget {
 class _RequestsTab extends StatelessWidget {
   const _RequestsTab();
 
+  Widget _buildPriorityCategory({
+    required BuildContext context,
+    required String title,
+    required String subtitle,
+    required int count,
+    required Color bgColor,
+    required Color borderColor,
+    required Color titleColor,
+    required Color iconColor,
+    required IconData icon,
+    required List<AdminBooking> items,
+  }) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: iconColor, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$title ($count)',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: titleColor),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(subtitle, style: TextStyle(fontSize: 12, color: titleColor.withValues(alpha: 0.85))),
+          const SizedBox(height: 10),
+          ...items.map((u) => Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: borderColor.withValues(alpha: 0.7)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          u.booking.bookingNumber,
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: titleColor),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: bgColor,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            u.timeRemainingText,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: titleColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Customer: ${u.customerName}${u.customerPhone.isNotEmpty ? " (${u.customerPhone})" : ""}',
+                      style: const TextStyle(fontSize: 12, color: AppColors.textDark),
+                    ),
+                    Text(
+                      'Service: ${u.booking.service?.name ?? "Wash Service"}',
+                      style: const TextStyle(fontSize: 12, color: AppColors.textDark, fontWeight: FontWeight.w500),
+                    ),
+                    Text(
+                      'Scheduled: ${AppFormatters.date(u.booking.scheduledDate)} · ${u.booking.scheduledTimeSlot}',
+                      style: const TextStyle(fontSize: 11.5, color: AppColors.textLight),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.primary,
+                          side: const BorderSide(color: AppColors.primary),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                          minimumSize: const Size(0, 32),
+                          visualDensity: VisualDensity.compact,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                        ),
+                        icon: const Icon(Icons.person_add_alt_1, size: 14),
+                        label: const Text('Assign Partner', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                        onPressed: () => showAssignDialog(context, u),
+                      ),
+                    ),
+                  ],
+                ),
+              )),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.watch<AdminProvider>();
+    final overdueRequests = p.overdueRequests;
+    final urgentRed = p.urgentRedRequests;
+    final attentionYellow = p.attentionYellowRequests;
+    final normalGreen = p.normalGreenRequests;
+
     return RefreshIndicator(
       onRefresh: p.refreshAll,
       child: p.requests.isEmpty
@@ -244,6 +374,62 @@ class _RequestsTab extends StatelessWidget {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                // 1. OVERDUE — ACTION REQUIRED
+                _buildPriorityCategory(
+                  context: context,
+                  title: 'OVERDUE / ACTION REQUIRED',
+                  subtitle: 'These bookings have already passed their scheduled start time and remain unassigned:',
+                  count: overdueRequests.length,
+                  bgColor: const Color(0xFFFFF1F2),
+                  borderColor: const Color(0xFFF43F5E),
+                  titleColor: const Color(0xFF9F1239),
+                  iconColor: const Color(0xFFE11D48),
+                  icon: Icons.error_outline,
+                  items: overdueRequests,
+                ),
+
+                // 2. RED — URGENT (<= 24h)
+                _buildPriorityCategory(
+                  context: context,
+                  title: 'URGENT — 24h or Less Remaining',
+                  subtitle: 'Immediate partner assignment required for today / tomorrow:',
+                  count: urgentRed.length,
+                  bgColor: const Color(0xFFFEF2F2),
+                  borderColor: const Color(0xFFFCA5A5),
+                  titleColor: const Color(0xFF991B1B),
+                  iconColor: const Color(0xFFDC2626),
+                  icon: Icons.warning_amber_rounded,
+                  items: urgentRed,
+                ),
+
+                // 3. YELLOW — ATTENTION (24h - 48h)
+                _buildPriorityCategory(
+                  context: context,
+                  title: 'ATTENTION — 24h to 48h Remaining',
+                  subtitle: 'Upcoming bookings that require partner scheduling soon:',
+                  count: attentionYellow.length,
+                  bgColor: const Color(0xFFFFFBEB),
+                  borderColor: const Color(0xFFFCD34D),
+                  titleColor: const Color(0xFF92400E),
+                  iconColor: const Color(0xFFD97706),
+                  icon: Icons.access_time_rounded,
+                  items: attentionYellow,
+                ),
+
+                // 4. GREEN — NORMAL (49h+)
+                _buildPriorityCategory(
+                  context: context,
+                  title: 'NORMAL — 49h+ Remaining',
+                  subtitle: 'Advance bookings scheduled for normal routine allocation:',
+                  count: normalGreen.length,
+                  bgColor: const Color(0xFFF0FDF4),
+                  borderColor: const Color(0xFF86EFAC),
+                  titleColor: const Color(0xFF166534),
+                  iconColor: const Color(0xFF16A34A),
+                  icon: Icons.check_circle_outline,
+                  items: normalGreen,
+                ),
+
                 Text('Paid bookings that still need a service partner. Tap "Assign" to allot one.',
                     style: AppTextStyles.body.copyWith(fontSize: 12.5)),
                 const SizedBox(height: 10),
@@ -378,9 +564,9 @@ class _BookingCard extends StatelessWidget {
 
 Future<void> showAssignDialog(BuildContext context, AdminBooking b) async {
   final p = context.read<AdminProvider>();
-  await p.fetchPartners();
+  await p.fetchPartners(bookingId: b.id);
   if (!context.mounted) return;
-  final partners = p.partners.where((x) => x.isActive && x.id != b.partnerId).toList()
+  final partners = p.partners.where((x) => x.id != b.partnerId).toList()
     ..sort((a, c) => (a.assignable ? 0 : 1).compareTo(c.assignable ? 0 : 1));
 
   final chosen = await showModalBottomSheet<AdminPartner>(
@@ -390,26 +576,77 @@ Future<void> showAssignDialog(BuildContext context, AdminBooking b) async {
       child: partners.isEmpty
           ? const Padding(
               padding: EdgeInsets.all(24),
-              child: Text('No active partners. Add one from the Partners tab.'),
+              child: Text('No partners registered. Add one from the Partners tab.'),
             )
           : ListView(
               shrinkWrap: true,
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: Text('Select a service partner', style: AppTextStyles.subheading.copyWith(fontSize: 16)),
-                ),
-                ...partners.map((x) => ListTile(
-                      enabled: x.assignable,
-                      leading: CircleAvatar(
-                        backgroundColor: _partnerColor(x.status).withValues(alpha: 0.15),
-                        child: Icon(Icons.person, color: _partnerColor(x.status)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Select a service partner', style: AppTextStyles.subheading.copyWith(fontSize: 16)),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Booking: ${b.booking.bookingNumber} (${b.booking.scheduledTimeSlot})',
+                        style: AppTextStyles.body.copyWith(fontSize: 12, color: AppColors.textLight),
                       ),
-                      title: Text(x.name),
-                      subtitle: Text('${x.status}${x.serviceArea != null ? ' · ${x.serviceArea}' : ''} · ${x.completedJobs} jobs'),
-                      trailing: x.assignable ? const Icon(Icons.chevron_right) : const Text('Busy'),
-                      onTap: () => Navigator.pop(ctx, x),
-                    )),
+                    ],
+                  ),
+                ),
+                ...partners.map((x) {
+                  final isAvail = x.assignable;
+                  return ListTile(
+                    enabled: isAvail,
+                    leading: CircleAvatar(
+                      backgroundColor: (isAvail ? Colors.green : Colors.orange).withValues(alpha: 0.15),
+                      child: Icon(Icons.person, color: isAvail ? Colors.green.shade700 : Colors.orange.shade800),
+                    ),
+                    title: Text(
+                      x.name,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: isAvail ? AppColors.textDark : AppColors.textLight,
+                      ),
+                    ),
+                    subtitle: Text(
+                      isAvail
+                          ? '${x.serviceArea != null ? '${x.serviceArea} · ' : ''}${x.completedJobs} jobs · Available'
+                          : (x.conflictReason ?? 'Unavailable for this time slot'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isAvail ? AppColors.textLight : Colors.red.shade700,
+                      ),
+                    ),
+                    trailing: isAvail
+                        ? Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.green.shade50,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: Colors.green.shade300),
+                            ),
+                            child: Text(
+                              'Available',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.green.shade800),
+                            ),
+                          )
+                        : Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.red.shade50,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: Colors.red.shade300),
+                            ),
+                            child: Text(
+                              'Conflict',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.red.shade800),
+                            ),
+                          ),
+                    onTap: isAvail ? () => Navigator.pop(ctx, x) : null,
+                  );
+                }),
                 const SizedBox(height: 8),
               ],
             ),
@@ -419,6 +656,7 @@ Future<void> showAssignDialog(BuildContext context, AdminBooking b) async {
   final err = await p.assignPartner(b.id, chosen.id, reassign: b.canReassign);
   if (context.mounted) _toast(context, err, '${chosen.name} assigned to ${b.booking.bookingNumber}');
 }
+
 
 Color _partnerColor(String s) =>
     s == 'AVAILABLE' ? Colors.green.shade700 : (s == 'BUSY' ? Colors.orange.shade800 : Colors.grey.shade600);
@@ -870,6 +1108,702 @@ Future<void> _showAddPartner(BuildContext context) async {
           ),
         ),
       ),
+    ),
+  );
+}
+
+// ───────────────────────── Applications ─────────────────────────
+class _ApplicationsTab extends StatelessWidget {
+  const _ApplicationsTab();
+
+  static const _filters = [
+    ('', 'All'),
+    ('PENDING_VERIFICATION', 'Pending'),
+    ('APPROVED', 'Approved'),
+    ('REJECTED', 'Rejected'),
+  ];
+
+  Color _appStatusColor(String status) {
+    if (status == 'APPROVED') return Colors.green.shade700;
+    if (status == 'REJECTED') return Colors.red.shade700;
+    return Colors.orange.shade800;
+  }
+
+  String _formatDate(dynamic d) {
+    if (d == null) return '';
+    try {
+      final dt = DateTime.parse(d.toString()).toLocal();
+      return DateFormat('d MMM yyyy, h:mm a').format(dt);
+    } catch (_) {
+      return d.toString();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.watch<AdminProvider>();
+    final apps = p.applications;
+    debugPrint('[_ApplicationsTab] build: totalApps=${p.pendingApplicationsCount}, filteredApps=${apps.length}, selectedFilter="${p.applicationFilter}", isLoading=${p.isLoading}, error=${p.error}');
+    for (int idx = 0; idx < apps.length; idx++) {
+      final a = apps[idx] is Map ? apps[idx] : {};
+      debugPrint('[_ApplicationsTab] record[$idx]: id=${a['applicationId'] ?? a['id']}, status=${a['status']}');
+    }
+
+    return Column(
+      children: [
+        SizedBox(
+          height: 52,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            children: _filters
+                .map((f) => Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(f.$2),
+                        selected: p.applicationFilter == f.$1,
+                        onSelected: (selected) {
+                          if (selected) {
+                            p.setApplicationFilter(f.$1);
+                          }
+                        },
+                      ),
+                    ))
+                .toList(),
+          ),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: () => p.fetchApplications(),
+            child: p.isLoading && p.allApplications.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : p.applicationsError != null && p.allApplications.isEmpty
+                    ? ListView(
+                        children: [
+                          const SizedBox(height: 80),
+                          Icon(Icons.error_outline, size: 48, color: Colors.red.shade400),
+                          const SizedBox(height: 12),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 24),
+                            child: Text(
+                              p.applicationsError ?? 'Failed to load applications',
+                              textAlign: TextAlign.center,
+                              style: AppTextStyles.body.copyWith(color: Colors.red.shade700),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Center(
+                            child: OutlinedButton.icon(
+                              onPressed: () => p.fetchApplications(),
+                              icon: const Icon(Icons.refresh),
+                              label: const Text('Retry'),
+                            ),
+                          ),
+                        ],
+                      )
+                    : apps.isEmpty
+                        ? ListView(
+                            children: [
+                              const SizedBox(height: 80),
+                              Icon(Icons.folder_open_outlined, size: 48, color: AppColors.textLight.withValues(alpha: 0.5)),
+                              const SizedBox(height: 12),
+                              Text(
+                                p.applicationFilter.isEmpty
+                                    ? 'No partner applications yet.'
+                                    : 'No ${p.applicationFilter.replaceAll('_', ' ').toLowerCase()} applications.',
+                                textAlign: TextAlign.center,
+                                style: AppTextStyles.body.copyWith(color: AppColors.textLight),
+                              ),
+                            ],
+                          )
+                        : ListView.builder(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                            itemCount: apps.length,
+                            itemBuilder: (context, i) {
+                              final raw = apps[i];
+                              final app = raw is Map<String, dynamic>
+                                  ? raw
+                                  : (raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{});
+                              final appId = app['applicationId']?.toString() ?? 'N/A';
+                              final name = app['fullName']?.toString() ?? 'Applicant';
+                              final phone = app['phone']?.toString() ?? '';
+                              final city = app['city']?.toString() ?? '';
+                              final status = app['status']?.toString() ?? 'PENDING_VERIFICATION';
+                              final dateStr = _formatDate(app['createdAt']);
+                              final color = _appStatusColor(status);
+
+                              return Card(
+                                  color: Colors.white,
+                                  elevation: 1,
+                                  margin: const EdgeInsets.only(bottom: 12),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    side: BorderSide(color: Colors.grey.shade300, width: 1),
+                                  ),
+                                  child: InkWell(
+                                    onTap: () => _showAppDetails(context, app),
+                                    borderRadius: BorderRadius.circular(14),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(16),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  appId,
+                                                  style: const TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: AppColors.primary,
+                                                  ),
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              _chip(status.replaceAll('_', ' '), color),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            name,
+                                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Wrap(
+                                            spacing: 12,
+                                            runSpacing: 4,
+                                            children: [
+                                              if (phone.isNotEmpty)
+                                                Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    const Icon(Icons.phone_outlined, size: 14, color: AppColors.textLight),
+                                                    const SizedBox(width: 4),
+                                                    Text(phone, style: const TextStyle(fontSize: 13, color: AppColors.textLight)),
+                                                  ],
+                                                ),
+                                              if (city.isNotEmpty)
+                                                Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    const Icon(Icons.location_on_outlined, size: 14, color: AppColors.textLight),
+                                                    const SizedBox(width: 4),
+                                                    Text(city, style: const TextStyle(fontSize: 13, color: AppColors.textLight)),
+                                                  ],
+                                                ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 6),
+                                          Text(
+                                            'Submitted: $dateStr',
+                                            style: const TextStyle(fontSize: 12, color: AppColors.textLight),
+                                          ),
+                                          const SizedBox(height: 12),
+                                          Wrap(
+                                            spacing: 8,
+                                            runSpacing: 8,
+                                            alignment: WrapAlignment.end,
+                                            crossAxisAlignment: WrapCrossAlignment.center,
+                                            children: [
+                                              OutlinedButton(
+                                                onPressed: () => _showAppDetails(context, app),
+                                                style: OutlinedButton.styleFrom(
+                                                  minimumSize: const Size(0, 36),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                                  visualDensity: VisualDensity.compact,
+                                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                                ),
+                                                child: Text(status == 'PENDING_VERIFICATION' ? 'Review Application' : 'View Details'),
+                                              ),
+                                              if (status == 'PENDING_VERIFICATION') ...[
+                                                OutlinedButton(
+                                                  onPressed: () => _showRejectAppDialog(context, app['id']?.toString() ?? ''),
+                                                  style: OutlinedButton.styleFrom(
+                                                    minimumSize: const Size(0, 36),
+                                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                                    foregroundColor: Colors.red.shade700,
+                                                    visualDensity: VisualDensity.compact,
+                                                    side: BorderSide(color: Colors.red.shade300),
+                                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                                  ),
+                                                  child: const Text('Reject'),
+                                                ),
+                                                ElevatedButton(
+                                                  onPressed: () => _confirmApproveApp(context, app['id']?.toString() ?? ''),
+                                                  style: ElevatedButton.styleFrom(
+                                                    minimumSize: const Size(0, 36),
+                                                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                                    backgroundColor: Colors.green.shade700,
+                                                    foregroundColor: Colors.white,
+                                                    visualDensity: VisualDensity.compact,
+                                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                                  ),
+                                                  child: const Text('Approve'),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                );
+                            },
+                          ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+Future<void> _shareDocument(BuildContext context, List<int> bytes, String title, bool isPdf) async {
+  try {
+    final ext = isPdf ? 'pdf' : 'jpg';
+    final mime = isPdf ? 'application/pdf' : 'image/jpeg';
+    final safeName = '${title.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_')}.$ext';
+    await Share.shareXFiles(
+      [XFile.fromData(Uint8List.fromList(bytes), name: safeName, mimeType: mime)],
+      text: 'STARQ Application Document - $title',
+    );
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not share document: $e')),
+      );
+    }
+  }
+}
+
+void _confirmApproveApp(BuildContext context, String applicationId) {
+  showDialog(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Approve Partner Application?'),
+      content: const Text(
+        'This will verify mandatory documents, activate the service partner account, and grant partner access while preserving existing customer access.',
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade700, foregroundColor: Colors.white),
+          onPressed: () async {
+            Navigator.pop(ctx);
+            final p = context.read<AdminProvider>();
+            final ok = await p.approveApplication(applicationId);
+            if (context.mounted) {
+              _toast(context, ok ? null : (p.error ?? 'Failed to approve application'), 'Partner application approved successfully');
+            }
+          },
+          child: const Text('Confirm Approve'),
+        ),
+      ],
+    ),
+  );
+}
+
+void _showRejectAppDialog(BuildContext context, String applicationId) {
+  final reasonController = TextEditingController();
+  String? errorText;
+
+  showDialog(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (context, setState) => AlertDialog(
+        title: const Text('Reject Partner Application'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('A mandatory rejection reason is required to notify the applicant:'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: reasonController,
+              maxLines: 3,
+              decoration: InputDecoration(
+                hintText: 'e.g., Aadhaar card image was blurry and unreadable.',
+                errorText: errorText,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red.shade700, foregroundColor: Colors.white),
+            onPressed: () async {
+              final reason = reasonController.text.trim();
+              if (reason.isEmpty) {
+                setState(() => errorText = 'Please provide a valid rejection reason.');
+                return;
+              }
+              Navigator.pop(ctx);
+              final p = context.read<AdminProvider>();
+              final ok = await p.rejectApplication(applicationId, reason);
+              if (context.mounted) {
+                _toast(context, ok ? null : (p.error ?? 'Failed to reject application'), 'Partner application rejected');
+              }
+            },
+            child: const Text('Confirm Reject'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+void _showAppDetails(BuildContext context, Map<String, dynamic> app) {
+  final id = app['id']?.toString() ?? '';
+  final appId = app['applicationId']?.toString() ?? 'N/A';
+  final name = app['fullName']?.toString() ?? '';
+  final email = app['email']?.toString() ?? '';
+  final phone = app['phone']?.toString() ?? '';
+  final address = app['address']?.toString() ?? '';
+  final city = app['city']?.toString() ?? '';
+  final pin = app['pinCode']?.toString() ?? '';
+  final idType = app['idDocumentType']?.toString() ?? 'AADHAAR';
+  final status = app['status']?.toString() ?? 'PENDING_VERIFICATION';
+  final reason = app['rejectionReason']?.toString();
+  final createdAt = app['createdAt']?.toString();
+
+  bool photoInspected = false;
+  bool idInspected = false;
+
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+    builder: (ctx) => StatefulBuilder(
+      builder: (sheetContext, setSheetState) => DraggableScrollableSheet(
+        initialChildSize: 0.75,
+        maxChildSize: 0.95,
+        minChildSize: 0.5,
+        expand: false,
+        builder: (_, scroll) => ListView(
+          controller: scroll,
+          padding: const EdgeInsets.all(20),
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(appId, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppColors.primary)),
+                _chip(
+                  status.replaceAll('_', ' '),
+                  status == 'APPROVED'
+                      ? Colors.green.shade700
+                      : (status == 'REJECTED' ? Colors.red.shade700 : Colors.orange.shade800),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            if (phone.isNotEmpty)
+              Row(
+                children: [
+                  Text(phone, style: const TextStyle(fontSize: 14, color: AppColors.textLight)),
+                  IconButton(
+                    icon: const Icon(Icons.call, size: 18, color: Colors.green),
+                    onPressed: () => _call(context, phone),
+                  ),
+                ],
+              ),
+            if (email.isNotEmpty) Text(email, style: const TextStyle(fontSize: 14, color: AppColors.textLight)),
+            const Divider(height: 24),
+            _kv('Address', address),
+            _kv('City / PIN', '$city - $pin'),
+            _kv('ID Type', idType),
+            if (createdAt != null) _kv('Submitted', DateFormat('d MMM yyyy, h:mm a').format(DateTime.parse(createdAt).toLocal())),
+            if (reason != null && reason.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFFCA5A5)),
+                ),
+                child: Text('Rejection Reason: $reason', style: const TextStyle(color: Color(0xFF991B1B), fontSize: 13)),
+              ),
+            ],
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('Verification Documents', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                Text(
+                  photoInspected && idInspected ? 'All Inspected' : 'Inspection Required',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: photoInspected && idInspected ? Colors.green.shade700 : Colors.orange.shade800,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.grey.shade50,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.grey.shade200),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        photoInspected ? Icons.check_circle : Icons.radio_button_unchecked,
+                        size: 18,
+                        color: photoInspected ? Colors.green.shade700 : AppColors.textLight,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Profile Photo: ${photoInspected ? "Inspected" : "Not yet inspected"}',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: photoInspected ? Colors.green.shade800 : AppColors.textDark,
+                          fontWeight: photoInspected ? FontWeight.w600 : FontWeight.normal,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Icon(
+                        idInspected ? Icons.check_circle : Icons.radio_button_unchecked,
+                        size: 18,
+                        color: idInspected ? Colors.green.shade700 : AppColors.textLight,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '$idType Document: ${idInspected ? "Inspected" : "Not yet inspected"}',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: idInspected ? Colors.green.shade800 : AppColors.textDark,
+                          fontWeight: idInspected ? FontWeight.w600 : FontWeight.normal,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.person_pin_outlined),
+                    label: const Text('Profile Photo'),
+                    onPressed: () => _viewDocBytes(
+                      context,
+                      id,
+                      'photo',
+                      'Profile Photo - $name',
+                      onVerified: () => setSheetState(() => photoInspected = true),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.badge_outlined),
+                    label: Text('$idType Proof'),
+                    onPressed: () => _viewDocBytes(
+                      context,
+                      id,
+                      'id-proof',
+                      '$idType Document - $name',
+                      onVerified: () => setSheetState(() => idInspected = true),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (status == 'PENDING_VERIFICATION') ...[
+              const SizedBox(height: 24),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.red.shade700,
+                        side: BorderSide(color: Colors.red.shade300),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _showRejectAppDialog(context, id);
+                      },
+                      child: const Text('Reject Application'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.green.shade700,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _confirmApproveApp(context, id);
+                      },
+                      child: const Text('Approve Partner'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+void _viewDocBytes(
+  BuildContext context,
+  String applicationId,
+  String type,
+  String title, {
+  VoidCallback? onVerified,
+}) {
+  showDialog(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Row(
+        children: [
+          Expanded(child: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
+          IconButton(
+            icon: const Icon(Icons.close),
+            onPressed: () => Navigator.pop(ctx),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 340,
+        height: 420,
+        child: FutureBuilder<List<int>?>(
+          future: context.read<AdminProvider>().fetchApplicationDocumentBytes(applicationId, type),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(),
+                    SizedBox(height: 12),
+                    Text('Fetching secure document...', style: TextStyle(fontSize: 13, color: AppColors.textLight)),
+                  ],
+                ),
+              );
+            }
+            if (snapshot.hasError || snapshot.data == null || snapshot.data!.isEmpty) {
+              return Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.broken_image_outlined, size: 48, color: Colors.red.shade400),
+                    const SizedBox(height: 12),
+                    const Text('Could not load document or unauthorized.', textAlign: TextAlign.center),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Document may be missing or access denied.',
+                      style: TextStyle(fontSize: 12, color: AppColors.textLight),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              );
+            }
+            final bytes = snapshot.data!;
+            final isPdf = bytes.length >= 4 &&
+                bytes[0] == 0x25 &&
+                bytes[1] == 0x50 &&
+                bytes[2] == 0x44 &&
+                bytes[3] == 0x46;
+
+            if (onVerified != null) {
+              WidgetsBinding.instance.addPostFrameCallback((_) => onVerified());
+            }
+
+            return Column(
+              children: [
+                Expanded(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade100,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.grey.shade300),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: isPdf
+                        ? Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.picture_as_pdf, color: Colors.red, size: 68),
+                                const SizedBox(height: 12),
+                                const Text('PDF Document Verified', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                                const SizedBox(height: 6),
+                                Text(
+                                  '${(bytes.length / 1024).toStringAsFixed(1)} KB · Private Secure Storage',
+                                  style: const TextStyle(color: AppColors.textLight, fontSize: 12),
+                                ),
+                              ],
+                            ),
+                          )
+                        : InteractiveViewer(
+                            minScale: 0.8,
+                            maxScale: 4.0,
+                            child: Image.memory(
+                              Uint8List.fromList(bytes),
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, __, ___) => const Center(child: Text('Unsupported image format')),
+                            ),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      '${(bytes.length / 1024).toStringAsFixed(1)} KB (${isPdf ? 'PDF' : 'Image'})',
+                      style: const TextStyle(fontSize: 12, color: AppColors.textLight),
+                    ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.share_outlined, size: 16),
+                      label: const Text('Export / Share'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      ),
+                      onPressed: () => _shareDocument(context, bytes, title, isPdf),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+      ],
     ),
   );
 }

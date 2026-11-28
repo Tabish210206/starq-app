@@ -1,10 +1,13 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:starq_app/core/utils/validators.dart';
+import 'package:starq_app/core/widgets/google_logo.dart';
 import 'package:starq_app/features/auth/presentation/auth_provider.dart';
 import 'package:starq_app/features/auth/widgets/auth_text_field.dart';
+import 'package:starq_app/features/auth/widgets/social_sign_in_button.dart';
+import 'package:starq_app/features/auth/widgets/phone_otp_sheet.dart';
 
 class SignInScreen extends StatefulWidget {
   const SignInScreen({super.key});
@@ -55,6 +58,19 @@ class _SignInScreenState extends State<SignInScreen> {
     }
   }
 
+  void _handleSocial(String provider) async {
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final success = await authProvider.socialLogin(provider);
+    if (!mounted) return;
+    if (success) {
+      context.go('/home');
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(authProvider.error ?? 'Authentication failed')),
+      );
+    }
+  }
+
   void _forgotPassword() {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -92,7 +108,7 @@ class _SignInScreenState extends State<SignInScreen> {
                   ),
                   const SizedBox(height: 6),
 
-                  // Tagline - Centered (14–16 sp)
+                  // Tagline - Centered (14ΓÇô16 sp)
                   Center(
                     child: Text(
                       'Join STARQ for premium car care',
@@ -125,7 +141,7 @@ class _SignInScreenState extends State<SignInScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // Left-aligned "Welcome back" heading (25–27 sp)
+                        // Left-aligned "Welcome back" heading (25ΓÇô27 sp)
                         Text(
                           'Welcome back',
                           style: GoogleFonts.inter(
@@ -137,7 +153,7 @@ class _SignInScreenState extends State<SignInScreen> {
                         ),
                         const SizedBox(height: 4),
 
-                        // Left-aligned subtitle (14–16 sp)
+                        // Left-aligned subtitle (14ΓÇô16 sp)
                         Text(
                           'Login to continue to your dashboard',
                           style: GoogleFonts.inter(
@@ -206,7 +222,7 @@ class _SignInScreenState extends State<SignInScreen> {
                             ),
                           ),
 
-                        // Email Label (14–16 sp)
+                        // Email Label (14ΓÇô16 sp)
                         Text(
                           'Email Address',
                           style: GoogleFonts.inter(
@@ -279,7 +295,7 @@ class _SignInScreenState extends State<SignInScreen> {
                         ),
                         const SizedBox(height: 18),
 
-                        // Sign In CTA Button (Height ~52px, Text 16–17 sp)
+                        // Sign In CTA Button (Height ~52px, Text 16ΓÇô17 sp)
                         Material(
                           color: const Color(0xFFE31B38),
                           borderRadius: BorderRadius.circular(14),
@@ -309,6 +325,26 @@ class _SignInScreenState extends State<SignInScreen> {
                             ),
                           ),
                         ),
+                        const SizedBox(height: 12),
+
+                        // Login with Mobile OTP Button
+                        OutlinedButton.icon(
+                          onPressed: () => PhoneOtpSheet.show(context),
+                          icon: const Icon(Icons.phone_android_rounded, size: 18, color: Color(0xFF0F172A)),
+                          label: Text(
+                            'Log in with Mobile OTP',
+                            style: GoogleFonts.inter(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF0F172A),
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(48),
+                            side: const BorderSide(color: Color(0xFFE2E8F0)),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                        ),
                         const SizedBox(height: 16),
 
                         // Divider
@@ -325,7 +361,7 @@ class _SignInScreenState extends State<SignInScreen> {
                                 horizontal: 14,
                               ),
                               child: Text(
-                                'or',
+                                'or continue with',
                                 style: GoogleFonts.inter(
                                   fontSize: 13.5,
                                   fontWeight: FontWeight.w400,
@@ -343,27 +379,33 @@ class _SignInScreenState extends State<SignInScreen> {
                         ),
                         const SizedBox(height: 16),
 
-                        // Mobile OTP login
-                        OutlinedButton.icon(
-                          onPressed: authProvider.isLoading ? null : () => context.push('/phone-login'),
-                          icon: const Icon(Icons.sms_outlined, color: Color(0xFFE31B38)),
-                          label: Text(
-                            'Login with Mobile OTP',
-                            style: GoogleFonts.inter(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w600,
-                              color: const Color(0xFF0F172A),
+                        // Social Buttons Row (Height 48px, Text 15sp)
+                        Row(
+                          children: [
+                            Expanded(
+                              child: SocialSignInButton(
+                                icon: const GoogleLogo(size: 20),
+                                label: 'Google',
+                                onTap: () => _handleSocial('google'),
+                              ),
                             ),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size.fromHeight(50),
-                            side: const BorderSide(color: Color(0xFFE2E8F0)),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                          ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: SocialSignInButton(
+                                icon: const Icon(
+                                  Icons.apple,
+                                  color: Colors.black,
+                                  size: 22,
+                                ),
+                                label: 'Apple',
+                                onTap: () => _handleSocial('apple'),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 18),
 
-                        // Footer (14–15 sp)
+                        // Footer (14ΓÇô15 sp)
                         Center(
                           child: GestureDetector(
                             onTap: () => context.go('/create-account'),

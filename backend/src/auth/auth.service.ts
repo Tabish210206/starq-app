@@ -4,16 +4,21 @@ import {
   ConflictException,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
+  InternalServerErrorException,
+  Optional,
 } from '@nestjs/common';
+
 import { JwtService } from '@nestjs/jwt';
-import { Prisma } from '@prisma/client';
+import { OtpPurpose, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import * as bcrypt from 'bcryptjs';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { SocialLoginDto } from './dto/social-login.dto';
-import { OtpLoginDto, SendOtpDto } from './dto/otp.dto';
-import { OtpService } from './otp.service';
+import { OtpLoginDto, SendOtpDto, VerifyOtpDto } from './dto/otp.dto';
+
+import { OtpService } from './otp/otp.service';
 import { normalizeIndianPhone, phoneLookupVariants } from './phone.util';
 import {
   normalizeReferralCode,
@@ -26,7 +31,7 @@ export class AuthService {
   constructor(
     private prisma: PrismaService,
     private jwtService: JwtService,
-    private otpService: OtpService,
+    @Optional() private otpService?: OtpService,
   ) {}
 
   private get otpRequired() {
@@ -48,7 +53,7 @@ export class AuthService {
     if (dto.purpose === 'LOGIN' && !existing) {
       throw new NotFoundException('No account found with this mobile number. Please create an account.');
     }
-    return this.otpService.send(phone, dto.purpose);
+    return this.otpService.send(phone, dto.purpose || OtpPurpose.LOGIN);
   }
 
   async loginWithOtp(dto: OtpLoginDto) {
@@ -57,7 +62,7 @@ export class AuthService {
     const user = await this.findUserByPhone(phone);
     if (!user) throw new NotFoundException('No account found with this mobile number');
 
-    await this.otpService.verify(phone, 'LOGIN', dto.otp);
+    await this.otpService.verify(phone, OtpPurpose.LOGIN, dto.otp);
 
     const updated = await this.prisma.user.update({
       where: { id: user.id },
@@ -65,9 +70,97 @@ export class AuthService {
         phoneVerified: true,
         ...(user.referralCode ? {} : { referralCode: generateRandomReferralCode() }),
       },
+      include: {
+        partnerApplication: { select: { id: true, applicationId: true, status: true, rejectionReason: true } },
+        partnerProfile: { select: { id: true, isActive: true, status: true } },
+      },
     });
     return this.generateTokens(updated);
   }
+
+  async verifyOtp(dto: VerifyOtpDto) {
+    const phone = normalizeIndianPhone(dto.phone);
+    if (!phone) throw new BadRequestException('Enter a valid 10-digit Indian mobile number');
+
+    await this.otpService.verify(phone, OtpPurpose.LOGIN, dto.otp);
+
+    let user = await this.findUserByPhone(phone);
+    if (!user) {
+      const candidateCode = generateRandomReferralCode();
+      const generatedEmail = dto.email && dto.email.trim().length > 0
+        ? dto.email.trim().toLowerCase()
+        : `${phone}@phone.starq.app`;
+
+      user = await this.prisma.user.create({
+        data: {
+          phone,
+          phoneVerified: true,
+          email: generatedEmail,
+          fullName: dto.fullName?.trim() || 'STARQ Customer',
+          role: 'CUSTOMER',
+          roles: ['CUSTOMER'],
+          referralCode: candidateCode,
+        },
+        include: {
+          partnerApplication: { select: { id: true, applicationId: true, status: true, rejectionReason: true } },
+          partnerProfile: { select: { id: true, isActive: true, status: true } },
+        },
+      });
+    } else if (!user.phoneVerified) {
+      try {
+        const updated = await this.prisma.user.update({
+          where: { id: user.id },
+          data: { phoneVerified: true },
+          include: {
+            partnerApplication: { select: { id: true, applicationId: true, status: true, rejectionReason: true } },
+            partnerProfile: { select: { id: true, isActive: true, status: true } },
+          },
+        });
+        if (updated) user = updated;
+      } catch (_) {}
+    }
+
+    return this.generateTokens(user);
+  }
+
+  async switchMode(userId: string, targetRole: 'CUSTOMER' | 'PARTNER') {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        partnerApplication: { select: { id: true, applicationId: true, status: true } },
+        partnerProfile: { select: { id: true, isActive: true, status: true } },
+      },
+    });
+
+    if (!user) throw new NotFoundException('User not found');
+
+    if (targetRole === 'PARTNER') {
+      const isApproved =
+        (Array.isArray(user.roles) && user.roles.includes('PARTNER')) ||
+        user.partnerApplication?.status === 'APPROVED' ||
+        user.partnerProfile != null;
+
+      if (!isApproved) {
+        throw new ForbiddenException('Your Service Partner application has not been approved yet.');
+      }
+
+      if (user.partnerProfile && user.partnerProfile.isActive === false) {
+        throw new ForbiddenException('Your partner account has been deactivated. Please contact support.');
+      }
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: { role: targetRole },
+      include: {
+        partnerApplication: { select: { id: true, applicationId: true, status: true } },
+        partnerProfile: { select: { id: true, isActive: true, status: true } },
+      },
+    });
+
+    return this.generateTokens(updated);
+  }
+
 
   async register(dto: RegisterDto) {
     const normalizedPhone = dto.phone ? normalizeIndianPhone(dto.phone) : null;
@@ -256,18 +349,36 @@ export class AuthService {
   }
 
   private generateTokens(user: any) {
-    const payload = { sub: user.id, email: user.email, role: user.role };
+    if (!user) {
+      throw new InternalServerErrorException('User is required to generate tokens');
+    }
+    const roles: string[] = Array.isArray(user.roles) && user.roles.length > 0
+      ? user.roles
+      : [user.role || 'CUSTOMER'];
+
+    const payload = { sub: user.id, email: user.email, role: user.role, roles };
+    const responseUser: any = {
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+      phone: user.phone ?? null,
+      referralCode: user.referralCode ?? null,
+    };
+
+    if (user.phoneVerified !== undefined) {
+      responseUser.phoneVerified = user.phoneVerified;
+    }
+    if (user.roles !== undefined) {
+      responseUser.roles = user.roles;
+    }
+    if (user.partnerApplication !== undefined) {
+      responseUser.partnerApplication = user.partnerApplication;
+    }
+
     return {
       accessToken: this.jwtService.sign(payload),
-      user: {
-        id: user.id,
-        email: user.email,
-        fullName: user.fullName,
-        role: user.role,
-        phone: user.phone ?? null,
-        phoneVerified: user.phoneVerified ?? false,
-        referralCode: user.referralCode ?? null,
-      }
+      user: responseUser,
     };
   }
 

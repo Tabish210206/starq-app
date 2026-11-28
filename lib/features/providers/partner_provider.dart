@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter/foundation.dart';
 import '../../core/errors/app_exception.dart';
@@ -6,13 +7,57 @@ import '../../core/network/api_client.dart';
 import '../booking/domain/booking_model.dart' as bm;
 import '../../core/location/location_service.dart';
 
-/// A booking as seen by the service partner (adds customer contact + add-ons).
+/// Single customer review item for a partner
+class PartnerReviewItem {
+  final String id;
+  final String bookingId;
+  final int rating;
+  final String? comment;
+  final String customerName;
+  final String serviceName;
+  final DateTime createdAt;
+
+  PartnerReviewItem({
+    required this.id,
+    required this.bookingId,
+    required this.rating,
+    this.comment,
+    required this.customerName,
+    required this.serviceName,
+    required this.createdAt,
+  });
+
+  factory PartnerReviewItem.fromJson(Map<String, dynamic> json) {
+    return PartnerReviewItem(
+      id: json['id']?.toString() ?? '',
+      bookingId: json['bookingId']?.toString() ?? '',
+      rating: (json['rating'] as num?)?.toInt() ?? 5,
+      comment: json['comment']?.toString(),
+      customerName: json['customerName']?.toString() ?? 'Customer',
+      serviceName: json['serviceName']?.toString() ?? 'Wash Service',
+      createdAt: json['createdAt'] != null
+          ? DateTime.tryParse(json['createdAt'].toString()) ?? DateTime.now()
+          : DateTime.now(),
+    );
+  }
+}
+
+/// A booking as seen by the service partner (adds customer contact + add-ons + duration + photo verification).
 class PartnerJob {
   final bm.Booking booking;
   final String customerName;
   final String customerPhone;
   final List<String> addons;
   final String rawStatus;
+  final int durationMinutes;
+  int beforePhotosCount;
+  int afterPhotosCount;
+  bool get hasBeforePhoto => beforePhotosCount >= 2;
+  bool get hasAfterPhoto => afterPhotosCount >= 2;
+  bool get canStartService => beforePhotosCount >= 2;
+  bool get canCompleteService => afterPhotosCount >= 2;
+  String? beforePhotoName;
+  String? afterPhotoName;
 
   PartnerJob({
     required this.booking,
@@ -20,7 +65,14 @@ class PartnerJob {
     required this.customerPhone,
     required this.addons,
     required this.rawStatus,
-  });
+    required this.durationMinutes,
+    int? beforePhotosCount,
+    int? afterPhotosCount,
+    bool? hasBeforePhoto,
+    this.beforePhotoName,
+    this.afterPhotoName,
+  })  : beforePhotosCount = beforePhotosCount ?? (hasBeforePhoto == true ? 2 : 0),
+        afterPhotosCount = afterPhotosCount ?? 0;
 
   factory PartnerJob.fromJson(Map<String, dynamic> json) {
     final user = json['user'] is Map ? Map<String, dynamic>.from(json['user'] as Map) : const <String, dynamic>{};
@@ -33,14 +85,42 @@ class PartnerJob {
         }
       }
     }
+
+    int duration = 0;
+    if (json['items'] is List) {
+      for (final item in json['items'] as List) {
+        if (item is Map && item['serviceVariant'] is Map) {
+          final d = (item['serviceVariant'] as Map)['durationMins'];
+          if (d is num) duration += d.toInt();
+        }
+      }
+    }
+    if (duration <= 0) duration = 45;
+
+    final rawStatus = json['status']?.toString() ?? '';
+    final isAlreadyStarted = rawStatus == 'SERVICE_STARTED' ||
+        rawStatus == 'SERVICE_IN_PROGRESS' ||
+        rawStatus == 'SERVICE_COMPLETED' ||
+        rawStatus == 'COMPLETED';
+    final isAlreadyCompleted = rawStatus == 'SERVICE_COMPLETED' || rawStatus == 'COMPLETED';
+
+    final beforeCount = (json['beforePhotosCount'] as num?)?.toInt() ?? (isAlreadyStarted ? 2 : 0);
+    final afterCount = (json['afterPhotosCount'] as num?)?.toInt() ?? (isAlreadyCompleted ? 2 : 0);
+
     return PartnerJob(
       booking: bm.Booking.fromJson(json),
       customerName: user['fullName']?.toString() ?? 'Customer',
       customerPhone: user['phone']?.toString() ?? '',
       addons: addons,
-      rawStatus: json['status']?.toString() ?? '',
+      rawStatus: rawStatus,
+      durationMinutes: duration,
+      beforePhotosCount: beforeCount,
+      afterPhotosCount: afterCount,
     );
   }
+
+  DateTime get scheduledEndTime => booking.scheduledDate.add(Duration(minutes: durationMinutes));
+  DateTime get bufferEndTime => scheduledEndTime.add(const Duration(minutes: 30));
 
   static const activeStatuses = [
     'PARTNER_ASSIGNED',
@@ -74,19 +154,27 @@ class PartnerProvider extends ChangeNotifier {
   int get totalCompleted => _totalCompleted;
   int _todayCompleted = 0;
   int get todayCompleted => _todayCompleted;
-  double _todayEarnings = 0;
-  double get todayEarnings => _todayEarnings;
+
   String? _locationWarning;
   String? get locationWarning => _locationWarning;
   double _rating = 0;
   double get rating => _rating;
+  int _reviewCount = 0;
+  int get reviewCount => _reviewCount;
   String? _serviceArea;
   String? get serviceArea => _serviceArea;
+
+  List<PartnerReviewItem> _reviews = [];
+  List<PartnerReviewItem> get reviews => _reviews;
+  bool _isLoadingReviews = false;
+  bool get isLoadingReviews => _isLoadingReviews;
 
   bool _isLoading = false;
   bool get isLoading => _isLoading;
   bool _isUpdating = false;
   bool get isUpdating => _isUpdating;
+  bool _isUploadingPhoto = false;
+  bool get isUploadingPhoto => _isUploadingPhoto;
   String? _error;
   String? get error => _error;
 
@@ -95,7 +183,11 @@ class PartnerProvider extends ChangeNotifier {
   String _msg(Object e) => e is AppException ? e.message : e.toString();
 
   Future<void> refreshAll() async {
-    await Future.wait([fetchProfile(), fetchAssignedBooking()]);
+    await Future.wait([
+      fetchProfile(),
+      fetchAssignedBooking(),
+      fetchReviews(),
+    ]);
   }
 
   Future<void> fetchProfile() async {
@@ -106,7 +198,6 @@ class PartnerProvider extends ChangeNotifier {
       _isActiveAccount = d['isActive'] != false;
       _totalCompleted = (d['totalCompletedJobs'] as num?)?.toInt() ?? 0;
       _todayCompleted = (d['todayCompleted'] as num?)?.toInt() ?? 0;
-      _todayEarnings = (d['todayEarnings'] as num?)?.toDouble() ?? 0;
       _rating = (d['rating'] as num?)?.toDouble() ?? 0;
       _serviceArea = d['serviceArea']?.toString();
       notifyListeners();
@@ -125,11 +216,172 @@ class PartnerProvider extends ChangeNotifier {
       _jobs = (response.data as List)
           .map((e) => PartnerJob.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
+
+      // Check photo verification status for jobs that arrived
+      for (final job in _jobs) {
+        if (job.rawStatus == 'PARTNER_ARRIVED' && !job.hasBeforePhoto) {
+          checkBeforePhoto(job.booking.id);
+        }
+      }
+
       _manageTracking();
     } catch (e) {
       _error = _msg(e);
     } finally {
       _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> fetchReviews() async {
+    _isLoadingReviews = true;
+    notifyListeners();
+    try {
+      final response = await _apiClient.get('/partners/me/reviews');
+      if (response.data is Map) {
+        final data = Map<String, dynamic>.from(response.data as Map);
+        _rating = (data['averageRating'] as num?)?.toDouble() ?? _rating;
+        _reviewCount = (data['reviewCount'] as num?)?.toInt() ?? 0;
+        if (data['reviews'] is List) {
+          _reviews = (data['reviews'] as List)
+              .map((r) => PartnerReviewItem.fromJson(Map<String, dynamic>.from(r as Map)))
+              .toList();
+        }
+      }
+    } catch (e) {
+      // Non-fatal if reviews fetch fails
+    } finally {
+      _isLoadingReviews = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> checkBeforePhoto(String bookingId) async {
+    try {
+      final res = await _apiClient.get('/partners/bookings/$bookingId/before-photo-status');
+      if (res.data is Map) {
+        final d = Map<String, dynamic>.from(res.data as Map);
+        final hasPhoto = d['hasPhoto'] == true;
+        final photoName = d['photoFilename']?.toString();
+        for (final j in _jobs) {
+          if (j.booking.id == bookingId) {
+            j.beforePhotosCount = hasPhoto ? 2 : 0;
+            j.beforePhotoName = photoName;
+            notifyListeners();
+            break;
+          }
+        }
+        return hasPhoto;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  Future<Map<String, dynamic>?> checkPhotosStatus(String bookingId) async {
+    try {
+      final res = await _apiClient.get('/partners/bookings/$bookingId/photos-status');
+      if (res.data is Map) {
+        final d = Map<String, dynamic>.from(res.data as Map);
+        final beforeCount = (d['beforeCount'] as num?)?.toInt() ?? 0;
+        final afterCount = (d['afterCount'] as num?)?.toInt() ?? 0;
+        for (final j in _jobs) {
+          if (j.booking.id == bookingId) {
+            j.beforePhotosCount = beforeCount;
+            j.afterPhotosCount = afterCount;
+            notifyListeners();
+            break;
+          }
+        }
+        return d;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<bool> uploadBeforePhoto(String bookingId, List<int> bytes, String fileName, {DateTime? capturedAt}) async {
+    _isUploadingPhoto = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final map = <String, dynamic>{
+        'photo': MultipartFile.fromBytes(bytes, filename: fileName),
+      };
+      if (capturedAt != null) {
+        map['capturedAt'] = capturedAt.toIso8601String();
+      }
+      final formData = FormData.fromMap(map);
+
+      final res = await _apiClient.post(
+        '/partners/bookings/$bookingId/before-photo',
+        data: formData,
+      );
+
+      final success = res.data is Map && res.data['success'] == true;
+      if (success) {
+        final stored = res.data['storedFilename']?.toString();
+        final count = (res.data['count'] as num?)?.toInt() ?? 1;
+        for (final j in _jobs) {
+          if (j.booking.id == bookingId) {
+            j.beforePhotosCount = count;
+            j.beforePhotoName = stored;
+            break;
+          }
+        }
+        notifyListeners();
+        return true;
+      } else {
+        _error = 'Upload failed. Please try again.';
+        return false;
+      }
+    } catch (e) {
+      _error = _msg(e);
+      return false;
+    } finally {
+      _isUploadingPhoto = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> uploadAfterPhoto(String bookingId, List<int> bytes, String fileName, {DateTime? capturedAt}) async {
+    _isUploadingPhoto = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final map = <String, dynamic>{
+        'photo': MultipartFile.fromBytes(bytes, filename: fileName),
+      };
+      if (capturedAt != null) {
+        map['capturedAt'] = capturedAt.toIso8601String();
+      }
+      final formData = FormData.fromMap(map);
+
+      final res = await _apiClient.post(
+        '/partners/bookings/$bookingId/after-photo',
+        data: formData,
+      );
+
+      final success = res.data is Map && res.data['success'] == true;
+      if (success) {
+        final stored = res.data['storedFilename']?.toString();
+        final count = (res.data['count'] as num?)?.toInt() ?? 1;
+        for (final j in _jobs) {
+          if (j.booking.id == bookingId) {
+            j.afterPhotosCount = count;
+            j.afterPhotoName = stored;
+            break;
+          }
+        }
+        notifyListeners();
+        return true;
+      } else {
+        _error = 'Upload failed. Please try again.';
+        return false;
+      }
+    } catch (e) {
+      _error = _msg(e);
+      return false;
+    } finally {
+      _isUploadingPhoto = false;
       notifyListeners();
     }
   }
@@ -198,6 +450,7 @@ class PartnerProvider extends ChangeNotifier {
       _lastPosition = position;
       _sendLocationToBackend(position.latitude, position.longitude, position.accuracy, position.heading, position.speed);
     });
+
     // The stream only fires after moving 10 m; re-send every 30 s so tracking stays "live" while parked/washing.
     _heartbeat?.cancel();
     _heartbeat = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -275,6 +528,7 @@ class PartnerProvider extends ChangeNotifier {
   void clear() {
     _stopTracking();
     _jobs = [];
+    _reviews = [];
     _status = 'OFFLINE';
     notifyListeners();
   }

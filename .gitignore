@@ -30,3 +30,9 @@ install_log.txt
 pubspec.lock.old*
 *.log
 push_log.txt
+
+*.png
+.dart_local/
+backend/data/
+starq-master/
+scratch/

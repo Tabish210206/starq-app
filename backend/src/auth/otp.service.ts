@@ -51,7 +51,15 @@ export class OtpService {
     return crypto.randomInt(0, max).toString().padStart(OTP_LENGTH, '0');
   }
 
-  async send(phone: string, purpose: OtpPurpose) {
+  async sendOtp(phone: string) {
+    return this.send(phone, OtpPurpose.LOGIN);
+  }
+
+  async verifyOtp(phone: string, code: string) {
+    return this.verify(phone, OtpPurpose.LOGIN, code);
+  }
+
+  async send(phone: string, purpose: OtpPurpose = OtpPurpose.LOGIN) {
     if (this.isProd && this.provider === 'console') {
       throw new ServiceUnavailableException(
         'SMS provider is not configured. Set OTP_PROVIDER and its API key on the server.',

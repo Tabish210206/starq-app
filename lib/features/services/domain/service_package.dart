@@ -343,7 +343,7 @@ const List<BikeServicePackage> kBikeServicePackages = [
     route: '/bucket-wash',
     image: 'Bike_Bucket_wash.png',
     duration: '20 min',
-    price: 299,
+    price: 199,
     description: 'A quick and thorough manual wash using bucket and soap. Perfect for regular upkeep and everyday grime.',
     inclusions: [
       'Bucket foam wash',
@@ -360,7 +360,7 @@ const List<BikeServicePackage> kBikeServicePackages = [
     route: '/pressure-wash',
     image: 'Bike_Pressure_Wash.png',
     duration: '30 min',
-    price: 399,
+    price: 299,
     description: 'High-pressure water jet wash that removes tough dirt and grime from every corner of the bike.',
     inclusions: [
       'High-pressure rinse',

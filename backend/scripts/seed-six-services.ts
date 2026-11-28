@@ -93,7 +93,7 @@ export const SIX_SERVICE_DEFINITIONS: ProposedServiceDefinition[] = [
     variant: {
       id: 'b0000005-0000-4000-8000-000000000005',
       name: 'Default',
-      price: 299.0,
+      price: 199.0,
       durationMins: 20, // Proposed duration
     },
   },
@@ -105,7 +105,7 @@ export const SIX_SERVICE_DEFINITIONS: ProposedServiceDefinition[] = [
     variant: {
       id: 'b0000006-0000-4000-8000-000000000006',
       name: 'Default',
-      price: 399.0,
+      price: 299.0,
       durationMins: 30, // Proposed duration
     },
   },

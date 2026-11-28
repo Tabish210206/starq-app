@@ -11,7 +11,11 @@ class RewardsRepository {
     return RewardAccount.fromJson(asJsonMap(asJsonMap(res.data)['data']));
   }
 
-  Future<void> redeem(String rewardId) async {
-    await _api.post(ApiEndpoints.redeemReward, data: {'reward_id': rewardId});
+  Future<void> redeem(String rewardId, {String? idempotencyKey}) async {
+    final payload = <String, dynamic>{'reward_id': rewardId};
+    if (idempotencyKey != null && idempotencyKey.trim().isNotEmpty) {
+      payload['idempotencyKey'] = idempotencyKey.trim();
+    }
+    await _api.post(ApiEndpoints.redeemReward, data: payload);
   }
 }

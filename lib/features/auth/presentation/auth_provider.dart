@@ -236,23 +236,113 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  /// Sends an OTP to [phone]. [purpose] is 'REGISTER' or 'LOGIN'.
-  /// Does NOT toggle the global loading flag (that would bounce the router to splash).
-  /// Returns the server response map (may contain `devOtp` in development) or throws an error message.
-  Future<Map<String, dynamic>> sendOtp(String phone, String purpose) async {
+  /// Sends an OTP to [phone]. [purpose] is optionally 'REGISTER' or 'LOGIN'.
+  /// When called without purpose (e.g. unified partner/customer sheet), returns bool and sets error state.
+  /// When called with purpose (e.g. registration/login screens), returns response map or throws error.
+  Future<dynamic> sendOtp(String phone, [String? purpose]) async {
+    _setError(null);
+    _isServerUnavailable = false;
     try {
       final response = await _apiClient.post(
         '/auth/otp/send',
-        data: {'phone': phone.trim(), 'purpose': purpose},
+        data: {
+          'phone': phone.trim(),
+          if (purpose != null) 'purpose': purpose,
+        },
       );
+      if (purpose == null) {
+        return true;
+      }
       final data = response.data;
-      return data is Map<String, dynamic> ? data : Map<String, dynamic>.from(data as Map);
+      return data is Map<String, dynamic> ? data : {'success': true};
     } on NetworkException catch (_) {
+      _isServerUnavailable = true;
+      if (purpose == null) {
+        _setError('Unable to connect to STARQ server. Please check your connection.');
+        return false;
+      }
       throw 'Unable to connect to STARQ server. Please check your connection.';
     } on AppException catch (e) {
+      if (purpose == null) {
+        _setError(e.message);
+        return false;
+      }
       throw e.message;
     } catch (e) {
+      if (purpose == null) {
+        _setError('Failed to send verification code. Please try again.');
+        return false;
+      }
       throw 'Could not send OTP. Please try again.';
+    }
+  }
+
+  /// Verifies an OTP for unified registration/login without creating duplicate users.
+  Future<bool> verifyOtp(String phone, String otp, {String? fullName, String? email, String? intendedRole}) async {
+    _setLoading(true);
+    _setError(null);
+    _isServerUnavailable = false;
+    try {
+      final response = await _apiClient.post(
+        '/auth/otp/verify',
+        data: {
+          'phone': phone.trim(),
+          'otp': otp.trim(),
+          if (fullName != null) 'fullName': fullName.trim(),
+          if (email != null) 'email': email.trim(),
+        },
+      );
+      final token = response.data['accessToken'];
+      await _storageService.saveTokens(accessToken: token);
+      final userData = response.data['user'] is Map<String, dynamic>
+          ? response.data['user']
+          : Map<String, dynamic>.from(response.data['user'] as Map);
+      _currentUser = User.fromJson(userData);
+      await LocalCacheService().setString('cached_user_json', jsonEncode(userData));
+      _setLoading(false);
+      return true;
+    } on NetworkException catch (_) {
+      _isServerUnavailable = true;
+      _setError('Unable to connect to STARQ server. Please verify your connection and try again.');
+      _setLoading(false);
+      return false;
+    } on AppException catch (e) {
+      _setError(e.message);
+      _setLoading(false);
+      return false;
+    } catch (e) {
+      _setError('OTP verification failed. Please try again.');
+      _setLoading(false);
+      return false;
+    }
+  }
+
+  /// Switches active role mode between CUSTOMER and PARTNER.
+  Future<bool> switchMode(String targetRole) async {
+    _setLoading(true);
+    _setError(null);
+    try {
+      final response = await _apiClient.post(
+        '/auth/switch-mode',
+        data: {'role': targetRole},
+      );
+      final token = response.data['accessToken'];
+      await _storageService.saveTokens(accessToken: token);
+      final userData = response.data['user'] is Map<String, dynamic>
+          ? response.data['user']
+          : Map<String, dynamic>.from(response.data['user'] as Map);
+      _currentUser = User.fromJson(userData);
+      await LocalCacheService().setString('cached_user_json', jsonEncode(userData));
+      _setLoading(false);
+      return true;
+    } on AppException catch (e) {
+      _setError(e.message);
+      _setLoading(false);
+      return false;
+    } catch (e) {
+      _setError('Failed to switch role mode. Please try again.');
+      _setLoading(false);
+      return false;
     }
   }
 

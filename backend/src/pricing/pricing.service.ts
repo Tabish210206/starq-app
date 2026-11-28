@@ -189,7 +189,12 @@ export class PricingService {
     const subtotal = basePrice + addonsTotal;
     const convenienceFee = 0; // zero convenience fee confirmed
     const taxes = 0; // Flat 0 / inclusive
-    const total = subtotal + convenienceFee + taxes;
+
+    // Dynamic 30% maximum discount cap (1 point = ₹1)
+    const maxPointsRedeemable = Math.floor((subtotal * 30) / 100);
+    const requestedPoints = Math.max(0, Math.floor(quoteDto.pointsToRedeem || 0));
+    const discount = Math.min(requestedPoints, maxPointsRedeemable);
+    const total = Math.max(0, subtotal + convenienceFee + taxes - discount);
 
     return {
       vehicleId: vehicle?.id || null,
@@ -203,6 +208,8 @@ export class PricingService {
       convenienceFee,
       subtotal,
       taxes,
+      discount,
+      maxPointsRedeemable,
       total,
       currency: 'INR',
     };

@@ -16,6 +16,7 @@ import { AssignmentsModule } from './assignments/assignments.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AdminModule } from './admin/admin.module';
 import { ComplaintsModule } from './complaints/complaints.module';
+import { StorageModule } from './storage/storage.module';
 
 import { Module, Controller, Get } from '@nestjs/common';
 
@@ -44,7 +45,8 @@ class HealthController {
     AssignmentsModule,
     NotificationsModule,
     AdminModule,
-    ComplaintsModule
+    ComplaintsModule,
+    StorageModule,
   ],
   controllers: [HealthController],
   providers: [],

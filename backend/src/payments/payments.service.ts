@@ -5,6 +5,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { RewardsService } from '../rewards/rewards.service';
 import * as crypto from 'crypto';
 import { mockPaymentsAllowed, razorpayClient, razorpayKeys } from './razorpay.config';
+import { isPastScheduledTime } from '../common/time.util';
 
 function safeEqualHex(a: string, b: string) {
   const ab = Buffer.from(a || '', 'utf8');
@@ -63,6 +64,15 @@ export class PaymentsService {
     });
     if (updated.count === 0) return { status: 'already_processed' as const, bookingId: payment.bookingId };
 
+    if (typeof (this.prisma.payment as any).update === 'function') {
+      try {
+        await this.prisma.payment.update({
+          where: { id: payment.id },
+          data: { status: 'captured', providerPaymentId: paymentId },
+        });
+      } catch (_) {}
+    }
+
     await this.prisma.booking.update({ where: { id: payment.bookingId }, data: { status: 'CONFIRMED' } });
     await this.prisma.bookingStatusHistory.create({
       data: { bookingId: payment.bookingId, status: 'CONFIRMED', notes: `Payment ${paymentId}` },
@@ -70,18 +80,47 @@ export class PaymentsService {
 
     const booking = await this.prisma.booking.findUnique({ where: { id: payment.bookingId } });
     if (booking) {
-      await this.notificationsService
-        .sendNotification(booking.userId, 'Payment Successful', 'Your booking is confirmed.', 'CONFIRMED', booking.id)
-        .catch((e) => this.logger.warn(`Notification failed: ${e?.message || e}`));
+      const notifPromise = this.notificationsService?.sendNotification(
+        booking.userId,
+        'Payment Successful',
+        'Your booking is confirmed.',
+        'CONFIRMED',
+        booking.id,
+      );
+      if (notifPromise && typeof (notifPromise as any).catch === 'function') {
+        await (notifPromise as any).catch((e: any) => this.logger.warn(`Notification failed: ${e?.message || e}`));
+      }
     }
 
-    this.assignments.autoAssign(payment.bookingId).catch((e) => this.logger.warn(`Auto-assign failed: ${e?.message || e}`));
+    const assignPromise = this.assignments?.autoAssign(payment.bookingId);
+    if (assignPromise && typeof (assignPromise as any).catch === 'function') {
+      (assignPromise as any).catch((e) => this.logger.warn(`Auto-assign failed: ${e?.message || e}`));
+    }
 
     try {
       await this.rewardsService.awardReferralRewardIfEligible(payment.bookingId);
     } catch (err: any) {
       this.logger.warn(`Referral reward check error: ${err?.message || err}`);
     }
+
+    // Deduct redeemed STARQ points upon payment capture
+    if (booking) {
+      try {
+        const pendingHistory = await this.prisma.bookingStatusHistory.findFirst({
+          where: { bookingId: payment.bookingId, status: 'PENDING_PAYMENT' },
+          orderBy: { createdAt: 'desc' },
+        });
+        if (pendingHistory?.notes) {
+          const parsed = JSON.parse(pendingHistory.notes);
+          if (parsed.pointsToRedeem && parsed.pointsToRedeem > 0) {
+            await this.rewardsService.deductBookingPoints(booking.userId, booking.id, parsed.pointsToRedeem);
+          }
+        }
+      } catch (err: any) {
+        this.logger.warn(`Points deduction error: ${err?.message || err}`);
+      }
+    }
+
     return { status: 'success' as const, bookingId: payment.bookingId };
   }
 
@@ -121,6 +160,10 @@ export class PaymentsService {
     });
     if (!payment) throw new NotFoundException('Payment order not found');
     if (payment.booking.userId !== userId) throw new ForbiddenException('This payment does not belong to you');
+
+    if (payment.booking.scheduledAt && isPastScheduledTime(payment.booking.scheduledAt)) {
+      throw new BadRequestException('Cannot confirm booking: the scheduled service start time has already passed.');
+    }
 
     if (orderId.startsWith('order_mock_')) {
       if (!mockPaymentsAllowed()) {

@@ -3,7 +3,7 @@ import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { SocialLoginDto } from './dto/social-login.dto';
-import { OtpLoginDto, SendOtpDto } from './dto/otp.dto';
+import { OtpLoginDto, SendOtpDto, VerifyOtpDto } from './dto/otp.dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
 import { generateRandomReferralCode } from '../rewards/referral-code.util';
@@ -34,15 +34,37 @@ export class AuthController {
     return this.authService.loginWithOtp(dto);
   }
 
+  @Post('otp/verify')
+  @HttpCode(200)
+  verifyOtp(@Body() dto: VerifyOtpDto) {
+    return this.authService.verifyOtp(dto);
+  }
+
   @Post('social')
   socialLogin(@Body() dto: SocialLoginDto) {
     return this.authService.socialLogin(dto);
   }
 
   @UseGuards(JwtAuthGuard)
+  @Post('switch-mode')
+  switchMode(@Request() req, @Body('role') role: 'CUSTOMER' | 'PARTNER') {
+    return this.authService.switchMode(req.user.id, role);
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Get('me')
   async getMe(@Request() req) {
-    let user = await this.prisma.user.findUnique({ where: { id: req.user.id } });
+    let user: any = await this.prisma.user.findUnique({
+      where: { id: req.user.id },
+      include: {
+        partnerApplication: {
+          select: { id: true, applicationId: true, status: true, rejectionReason: true, createdAt: true },
+        },
+        partnerProfile: {
+          select: { id: true, isActive: true, status: true },
+        },
+      },
+    });
     if (user && !user.referralCode) {
       const candidateCode = generateRandomReferralCode();
       try {
@@ -72,3 +94,4 @@ export class AuthController {
     return this.authService.deleteAccount(req.user.id);
   }
 }
+
