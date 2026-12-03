@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ConfigService, ConfigModule } from '@nestjs/config';
 import { jwtSecret } from '../config/runtime-config';
+import { playReviewIssuer } from './play-review-accounts';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './jwt.strategy';
@@ -19,7 +20,10 @@ import { DevMockOtpProvider } from './otp/providers/dev-mock.provider';
       inject: [ConfigService],
       useFactory: async (configService: ConfigService) => ({
         secret: jwtSecret(configService.get<string>('JWT_SECRET')),
-        signOptions: { expiresIn: '7d' },
+        signOptions: {
+          expiresIn: '7d',
+          ...(configService.get('PLAY_REVIEW_MODE') === 'true' ? { issuer: playReviewIssuer } : {}),
+        },
       }),
     }),
   ],

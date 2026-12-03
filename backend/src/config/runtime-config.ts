@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 const localJwtSecret = randomBytes(32).toString('hex');
 
-type Environment = Record<string, string | undefined>;
+export type Environment = Record<string, string | undefined>;
 
 export function jwtSecret(configured?: string): string {
   return configured?.trim() || localJwtSecret;
@@ -18,6 +18,42 @@ export function trustProxy(env: Environment): 1 | false {
 }
 
 const razorpayVariables = ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'] as const;
+
+function hasRandomKeyFormat(secret: string): boolean {
+  const key = /^(?:[a-f0-9]{2}){32,}$/i.test(secret)
+    ? Buffer.from(secret, 'hex')
+    : /^[A-Za-z0-9+/_-]+={0,2}$/.test(secret) ? Buffer.from(secret, 'base64') : undefined;
+  return !!key && key.length >= 32 && new Set(key).size >= 16;
+}
+
+export function playReviewUpstream(env: Environment) {
+  const origin = env.PLAY_REVIEW_ORIGIN;
+  const secret = env.PLAY_REVIEW_JWT_SECRET?.trim();
+  if (!origin && !secret) return;
+  let url: URL;
+  try {
+    url = new URL(origin ?? '');
+  } catch {
+    throw new Error('PLAY_REVIEW_ORIGIN must be an HTTPS origin');
+  }
+  if (env.PLAY_REVIEW_MODE === 'true' || url.username || url.password ||
+      url.pathname !== '/' || url.search || url.hash ||
+      (url.protocol !== 'https:' && !(env.NODE_ENV === 'test' && url.protocol === 'http:' && url.hostname === '127.0.0.1'))) {
+    throw new Error('PLAY_REVIEW_ORIGIN must be an HTTPS origin configured only on the public API');
+  }
+  if (!secret || !hasRandomKeyFormat(secret) || secret === jwtSecret(env.JWT_SECRET)) {
+    throw new Error('PLAY_REVIEW_JWT_SECRET must be the distinct signing key of the review service');
+  }
+  return { origin: url.origin, secret };
+}
+
+function isPredictableSequence(value: string): boolean {
+  const normalized = value.toLowerCase();
+  return ['0123456789', 'abcdefghijklmnopqrstuvwxyz', 'abcdef0123456789', '0123456789abcdef']
+    .some((sequence) => [sequence, [...sequence].reverse().join('')].some((order) =>
+      normalized.length >= 16 && order.repeat(Math.ceil(normalized.length / order.length) + 1).includes(normalized),
+    ));
+}
 
 function validatePayments(env: Environment) {
   const values = razorpayVariables.map((name) => env[name] ?? '');
@@ -36,7 +72,8 @@ function validatePayments(env: Environment) {
   if (!/^[a-zA-Z0-9]{16,}$/.test(merchantSecret) || placeholder.test(merchantSecret)) {
     throw new Error('RAZORPAY_KEY_SECRET must be a live merchant secret');
   }
-  if (webhookSecret.length < 16 || new Set(webhookSecret).size < 8 || /\s/.test(webhookSecret) || placeholder.test(webhookSecret) ||
+  if (!/^([0-9a-f]{2}){32,}$/i.test(webhookSecret) || !hasRandomKeyFormat(webhookSecret) ||
+      isPredictableSequence(webhookSecret) || placeholder.test(webhookSecret) ||
       webhookSecret === merchantSecret || webhookSecret === id) {
     throw new Error('RAZORPAY_WEBHOOK_SECRET must be a separate strong signing secret');
   }
@@ -50,13 +87,11 @@ export function validateEnvironment(env: Environment): Environment {
     throw new Error('PLAY_REVIEW_MODE must be true or false');
   }
   validatePayments(env);
+  playReviewUpstream(env);
   if (env.NODE_ENV !== 'production') return env;
 
   const secret = env.JWT_SECRET?.trim() ?? '';
-  const key = /^(?:[a-f0-9]{2}){32,}$/i.test(secret)
-    ? Buffer.from(secret, 'hex')
-    : /^[A-Za-z0-9+/_-]+={0,2}$/.test(secret) ? Buffer.from(secret, 'base64') : undefined;
-  if (!key || key.length < 32 || new Set(key).size < 16) {
+  if (!hasRandomKeyFormat(secret)) {
     throw new Error('JWT_SECRET must be a strong random secret; generate one with openssl rand -hex 32');
   }
   if (env.OTP_REQUIRED !== undefined && env.OTP_REQUIRED.toLowerCase() !== 'true') {

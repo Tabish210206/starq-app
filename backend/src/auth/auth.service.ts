@@ -128,6 +128,12 @@ export class AuthService {
   }
 
   async switchMode(userId: string, targetRole: 'CUSTOMER' | 'PARTNER') {
+    if (targetRole !== 'CUSTOMER' && targetRole !== 'PARTNER') {
+      throw new BadRequestException('Choose Customer Mode or Partner Mode');
+    }
+    if (process.env.PLAY_REVIEW_MODE === 'true' && userId !== playReviewAccounts.find(({ role }) => role === 'PARTNER')?.id) {
+      throw new ForbiddenException('Only the partner fixture can switch modes');
+    }
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: {
@@ -282,8 +288,11 @@ export class AuthService {
 
   async login(dto: LoginDto) {
     const email = dto.email.trim().toLowerCase();
+    const fixture = playReviewAccounts.find((account) => account.email === email);
+    const reviewMode = process.env.PLAY_REVIEW_MODE === 'true';
+    if (reviewMode !== !!fixture) throw new UnauthorizedException('Invalid credentials');
     let user = await this.prisma.user.findUnique({ where: { email } });
-    if (!user || !user.password) throw new UnauthorizedException('Invalid credentials');
+    if (!user || !user.password || (fixture && user.id !== fixture.id)) throw new UnauthorizedException('Invalid credentials');
     
     const isValid = await bcrypt.compare(dto.password, user.password);
     if (!isValid) throw new UnauthorizedException('Invalid credentials');

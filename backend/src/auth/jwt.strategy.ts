@@ -3,6 +3,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { jwtSecret } from '../config/runtime-config';
+import { playReviewAccounts, playReviewIssuer } from './play-review-accounts';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -16,6 +17,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: any) {
+    const reviewMode = this.configService.get('PLAY_REVIEW_MODE') === 'true';
+    if (reviewMode !== (payload.iss === playReviewIssuer) ||
+        (reviewMode && !playReviewAccounts.some(({ id }) => id === payload.sub))) {
+      throw new UnauthorizedException();
+    }
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
       include: {

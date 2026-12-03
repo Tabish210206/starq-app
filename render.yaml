@@ -38,6 +38,10 @@ services:
         value: /var/data/starq-private
       - key: FAST2SMS_API_KEY
         sync: false
+      - key: PLAY_REVIEW_ORIGIN
+        sync: false
+      - key: PLAY_REVIEW_JWT_SECRET
+        sync: false
       - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET

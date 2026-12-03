@@ -53,6 +53,9 @@ describe('production environment validation', () => {
     ['RAZORPAY_KEY_SECRET', 'XXXXXXXXXXXXXXXXXXXX'],
     ['RAZORPAY_WEBHOOK_SECRET', undefined],
     ['RAZORPAY_WEBHOOK_SECRET', 'choose_a_webhook_secret'],
+    ['RAZORPAY_WEBHOOK_SECRET', '1234567890123456'],
+    ['RAZORPAY_WEBHOOK_SECRET', '0123456789abcdef'.repeat(4)],
+    ['RAZORPAY_WEBHOOK_SECRET', 'f'.repeat(64)],
     ['RAZORPAY_WEBHOOK_SECRET', paid.RAZORPAY_KEY_SECRET],
   ])('rejects unsafe production payment configuration for %s (%s)', (key, value) => {
     expect(() => validateEnvironment({ ...paid, [key]: value })).toThrow(key);
@@ -61,6 +64,17 @@ describe('production environment validation', () => {
   it('accepts complete live configuration and allows payments to be disabled', () => {
     expect(validateEnvironment(paid)).toEqual(paid);
     expect(validateEnvironment(production)).toEqual(production);
+  });
+
+  it('requires a distinct review signing key and a secured upstream origin', () => {
+    const origin = 'https://reviews.example.com';
+    const secret = randomBytes(32).toString('hex');
+    const routing = { ...production, PLAY_REVIEW_ORIGIN: origin, PLAY_REVIEW_JWT_SECRET: secret };
+    expect(validateEnvironment(routing)).toEqual(routing);
+    expect(() => validateEnvironment({ ...routing, PLAY_REVIEW_ORIGIN: 'http://reviews.example.com' })).toThrow('PLAY_REVIEW_ORIGIN');
+    expect(() => validateEnvironment({ ...routing, PLAY_REVIEW_JWT_SECRET: production.JWT_SECRET })).toThrow('PLAY_REVIEW_JWT_SECRET');
+    expect(() => validateEnvironment({ ...routing, PLAY_REVIEW_MODE: 'true' })).toThrow('PLAY_REVIEW_ORIGIN');
+    expect(() => validateEnvironment({ ...routing, PLAY_REVIEW_JWT_SECRET: '' })).toThrow('PLAY_REVIEW_JWT_SECRET');
   });
 
   it('requires every Razorpay credential to be unset in review mode', () => {

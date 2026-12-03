@@ -4,6 +4,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
+import { playReviewRouting } from './auth/play-review-routing';
 import { trustProxy } from './config/runtime-config';
 
 async function bootstrap() {
@@ -33,6 +34,10 @@ async function bootstrap() {
     credentials: true,
   });
 
+  if (process.env.PLAY_REVIEW_ORIGIN || process.env.PLAY_REVIEW_MODE === 'true') {
+    app.useBodyParser('json');
+    app.use(playReviewRouting(process.env));
+  }
   app.useGlobalPipes(new ValidationPipe({ whitelist: true }));
 
   if (!isProd) {
