@@ -139,7 +139,7 @@ const List<FaqItem> starqFaqs = [
   FaqItem('How long does a wash take?', 'Most services take 30–90 minutes depending on the package and vehicle size.'),
   FaqItem('Do I need to provide water or electricity?', 'No. Our partners carry their own water and equipment for doorstep washes.'),
   FaqItem('When is my booking confirmed?', 'As soon as your payment succeeds. You will see "Confirmed" and get a notification.'),
-  FaqItem('Money got debited but booking failed. What now?', 'Razorpay automatically reverses failed payments within 3–5 business days. If it doesn\'t, raise a complaint with category "Payment".'),
+  FaqItem('Money got debited but booking failed. What now?', 'Check the payment from My Bookings before retrying. If it is unresolved, raise a complaint with category "Payment".'),
   FaqItem('Can I track my service partner?', 'Yes. Once a partner is assigned and on the way, open the booking and tap "Track partner".'),
   FaqItem('How do I cancel?', 'You can cancel your booking as long as more than 90 minutes remain before your scheduled service start time. Within 90 minutes, cancellation is strictly blocked.'),
 ];
