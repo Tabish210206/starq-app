@@ -16,6 +16,8 @@ ios/Flutter/Flutter.podspec
 android/app/google-services.json
 android/key.properties
 *.jks
+*.keystore
+*.p12
 
 # ---- secrets (never commit) ----
 **/.env

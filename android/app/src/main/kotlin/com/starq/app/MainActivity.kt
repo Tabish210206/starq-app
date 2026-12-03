@@ -1,4 +1,4 @@
-package com.example.starq_app
+package com.starq.app
 
 import io.flutter.embedding.android.FlutterActivity
 

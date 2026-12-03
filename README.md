@@ -30,4 +30,6 @@ Create an admin: `cd backend && npm run create-admin -- admin@example.com "Passw
 
 See `RUN_ON_PHONE.md` for full steps, live Razorpay and SMS setup.
 
+For the Play build, use Flutter 3.50.1 and JDK 17. See [Android release setup](docs/ANDROID_RELEASE.md) for production API config, upload signing, and bundle verification.
+
 > Secrets (`.env` files) are git-ignored and must never be committed.

@@ -30,6 +30,6 @@ echo === Port forward 3000 ===
 echo === Installing STARQ (watch phone for Allow/Install popup) ===
 %ADB% install -r -d "build\app\outputs\flutter-apk\app-debug.apk"
 echo === Launching STARQ ===
-%ADB% shell monkey -p com.example.starq_app -c android.intent.category.LAUNCHER 1
+%ADB% shell monkey -p com.starq.app -c android.intent.category.LAUNCHER 1
 echo === Done ===
 exit /b

@@ -406,7 +406,7 @@ void main() {
         routes: [
           GoRoute(
             path: '/booking-summary',
-            builder: (context, state) => const BookingSummaryScreen(
+            builder: (context, state) => BookingSummaryScreen(
               data: {
                 'addressId': 'verified-addr-99',
                 'serviceId': 'service-valid-1',
@@ -414,6 +414,7 @@ void main() {
                 'servicePrice': '₹249',
                 'vehicleLabel': 'Honda City',
                 'vehiclePlate': 'DL 01 AB 1234',
+                'date': DateTime.now().toUtc().add(const Duration(days: 1)),
               },
             ),
           ),

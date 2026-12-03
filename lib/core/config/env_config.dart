@@ -6,6 +6,10 @@ class EnvConfig {
   static const String androidLoopbackUrl = 'http://127.0.0.1:3000/api/v1';
 
   static Future<void> init() async {
+    if (kReleaseMode) {
+      await dotenv.load(fileName: '.env');
+      return;
+    }
     try {
       await dotenv.load(fileName: '.env');
     } catch (_) {
@@ -19,6 +23,12 @@ class EnvConfig {
 
   static String get apiBaseUrl {
     final url = dotenv.env['API_BASE_URL'];
+    if (kReleaseMode) {
+      if (url == null || Uri.tryParse(url)?.scheme != 'https') {
+        throw StateError('Release requires an HTTPS API_BASE_URL in .env.');
+      }
+      return url;
+    }
     if (url != null && url.isNotEmpty) {
       // For physical Android devices, resolve localhost to 127.0.0.1 (works with adb reverse)
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android && url.contains('localhost')) {
@@ -26,7 +36,6 @@ class EnvConfig {
       }
       return url;
     }
-    if (kReleaseMode) return 'https://api.yourproductiondomain.com/api/v1';
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       return androidLoopbackUrl;
     }
