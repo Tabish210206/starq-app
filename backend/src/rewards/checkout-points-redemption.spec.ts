@@ -169,8 +169,10 @@ describe('Checkout STARQ Points Redemption & 30% Max Discount Cap', () => {
 
     beforeEach(async () => {
       prisma = {
+        checkoutAttempt: { findFirst: jest.fn().mockResolvedValue(null), updateMany: jest.fn() },
         booking: {
           findUnique: jest.fn(),
+          findUniqueOrThrow: jest.fn(),
           update: jest.fn(),
           updateMany: jest.fn(),
         },
@@ -188,10 +190,12 @@ describe('Checkout STARQ Points Redemption & 30% Max Discount Cap', () => {
           create: jest.fn(),
         },
         $transaction: jest.fn((cb) => cb(prisma)),
+        $queryRaw: jest.fn(),
       };
 
       rewardsService = {
         awardBookingPaymentPoints: jest.fn(),
+        awardReferralRewardIfEligible: jest.fn().mockRejectedValue(new Error('referral lookup failed')),
         deductBookingPoints: jest.fn(),
       };
 
@@ -217,32 +221,21 @@ describe('Checkout STARQ Points Redemption & 30% Max Discount Cap', () => {
     });
 
     it('deducts the redeemed points upon payment capture based on booking status history note', async () => {
-      const mockBooking = {
-        id: 'b_1',
-        userId: 'u_1',
-        totalAmount: 1330,
-        statusHistory: [
-          {
-            notes: JSON.stringify({ pointsToRedeem: 569, discountAmount: 569 }),
-          },
-        ],
+      const payment = {
+        id: 'pay_1', bookingId: 'b_1', amount: 1330, amountPaise: 133000, currency: 'INR',
+        status: 'created', providerOrderId: 'order_123',
       };
-
-      prisma.payment.findFirst.mockResolvedValue({
-        id: 'pay_1',
-        bookingId: 'b_1',
-        amount: 1330,
-        status: 'created',
+      prisma.booking.findUniqueOrThrow.mockResolvedValue({
+        id: 'b_1', userId: 'u_1', totalAmount: 1330, status: 'PENDING_PAYMENT',
+        scheduledAt: new Date(Date.now() + 3 * 3_600_000), paymentReviewReason: null, payments: [payment],
       });
-      prisma.payment.updateMany.mockResolvedValue({ count: 1 });
-      prisma.payment.update.mockResolvedValue({ id: 'pay_1', status: 'captured' });
-      prisma.booking.update.mockResolvedValue({ id: 'b_1', paymentStatus: 'PAID' });
-      prisma.booking.findUnique.mockResolvedValue(mockBooking);
       prisma.bookingStatusHistory.findFirst.mockResolvedValue({
         notes: JSON.stringify({ pointsToRedeem: 569, discountAmount: 569 }),
       });
 
-      await (paymentsService as any).markCaptured('order_123', 'rzp_pay_123');
+      await (paymentsService as any).markCaptured('b_1', {
+        id: 'rzp_pay_123', orderId: 'order_123', amount: 133000, currency: 'INR', status: 'captured',
+      });
 
       expect(rewardsService.deductBookingPoints).toHaveBeenCalledWith('u_1', 'b_1', 569);
     });

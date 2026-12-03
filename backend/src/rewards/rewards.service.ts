@@ -349,8 +349,9 @@ export class RewardsService {
         }
 
         // 3. Payment must be captured and amount > 0
+        // Reconciliation-only captures (extra or mismatched charges) are refund obligations, not revenue.
         const capturedPayments = (booking.payments || []).filter(
-          (p) => p.status === 'captured' && p.amount > 0,
+          (p) => p.status === 'captured' && p.amount > 0 && !p.reconciliationReason,
         );
 
         if (capturedPayments.length === 0) {
@@ -395,6 +396,7 @@ export class RewardsService {
               some: {
                 status: 'captured',
                 amount: { gt: 0 },
+                reconciliationReason: null,
               },
             },
           },
@@ -512,7 +514,7 @@ export class RewardsService {
         }
 
         const capturedAmount = (booking.payments || [])
-          .filter((p) => p.status === 'captured')
+          .filter((p) => p.status === 'captured' && !p.reconciliationReason)
           .reduce((sum, p) => sum + (p.amount || 0), 0);
         const effectiveAmount = capturedAmount > 0 ? capturedAmount : booking.totalAmount;
 

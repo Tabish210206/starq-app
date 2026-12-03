@@ -41,13 +41,11 @@ export class PaymentsController {
     if (!this.paymentsService.verifySignature(rawBody, signature)) {
       throw new BadRequestException('Invalid signature');
     }
-    let payload = req.body;
-    if (!payload || typeof payload !== 'object') {
-      try {
-        payload = JSON.parse(rawBody.toString('utf8'));
-      } catch {
-        throw new BadRequestException('Invalid webhook JSON payload');
-      }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(rawBody.toString('utf8'));
+    } catch {
+      throw new BadRequestException('Invalid webhook JSON payload');
     }
     return this.paymentsService.handleWebhook(payload);
   }

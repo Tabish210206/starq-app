@@ -138,4 +138,14 @@ export class AdminController {
   async cancelBooking(@Param('id') id: string) {
     return this.adminService.cancelBooking(id);
   }
+
+  @Patch('bookings/:id/payments/:paymentId/refund')
+  completeRefund(
+    @Param('id') id: string,
+    @Param('paymentId') paymentId: string,
+    @Body('refundId') refundId: string,
+    @Request() req,
+  ) {
+    return this.adminService.completeRefund(id, paymentId, refundId, req.user.id);
+  }
 }

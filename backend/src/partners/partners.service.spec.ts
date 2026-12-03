@@ -23,6 +23,7 @@ describe('PartnersService', () => {
         {
           provide: PrismaService,
           useValue: {
+            $transaction: jest.fn(function (this: any, work: any) { return typeof work === 'function' ? work(this) : Promise.all(work); }),
             partner: { 
               findUnique: jest.fn(),
               update: jest.fn()
@@ -73,10 +74,11 @@ describe('PartnersService', () => {
       { id: 'h1', notes: 'BEFORE_SERVICE_PHOTO:car1.jpg' },
       { id: 'h2', notes: 'BEFORE_SERVICE_PHOTO:car2.jpg' },
     ] as any);
+    jest.spyOn(prisma.booking, 'update').mockResolvedValue({ id: 'b1', status: 'SERVICE_STARTED' } as any);
     await service.updateBookingStatus('u1', 'b1', 'SERVICE_STARTED');
 
     expect(prisma.booking.update).toHaveBeenCalledWith({
-      where: { id: 'b1' },
+      where: { id: 'b1', partnerId: 'p1', status: 'PARTNER_ARRIVED' },
       data: { status: 'SERVICE_STARTED' }
     });
   });
@@ -89,10 +91,11 @@ describe('PartnersService', () => {
       { id: 'h3', notes: 'AFTER_SERVICE_PHOTO:after1.jpg' },
       { id: 'h4', notes: 'AFTER_SERVICE_PHOTO:after2.jpg' },
     ] as any);
+    jest.spyOn(prisma.booking, 'update').mockResolvedValue({ id: 'b1', status: 'COMPLETED' } as any);
     await service.updateBookingStatus('u1', 'b1', 'COMPLETED');
 
     expect(prisma.booking.update).toHaveBeenCalledWith({
-      where: { id: 'b1' },
+      where: { id: 'b1', partnerId: 'p1', status: 'SERVICE_COMPLETED' },
       data: { status: 'COMPLETED' }
     });
     expect(mockRewardsService.awardReferralRewardIfEligible).toHaveBeenCalledWith('b1');

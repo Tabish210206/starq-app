@@ -3,6 +3,7 @@ import { BookingsService } from './bookings.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { PricingService } from '../pricing/pricing.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { PaymentsService } from '../payments/payments.service';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 
 describe('BookingsService - Customer Booking Cancellation & Cutoff Rules', () => {
@@ -13,6 +14,8 @@ describe('BookingsService - Customer Booking Cancellation & Cutoff Rules', () =>
   beforeEach(async () => {
     prisma = {
       $transaction: jest.fn((callback) => callback(prisma)),
+      $queryRaw: jest.fn(),
+      checkoutAttempt: { findFirst: jest.fn().mockResolvedValue(null), updateMany: jest.fn() },
       booking: {
         findUnique: jest.fn(),
         findFirst: jest.fn(),
@@ -34,6 +37,7 @@ describe('BookingsService - Customer Booking Cancellation & Cutoff Rules', () =>
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         BookingsService,
+        { provide: PaymentsService, useValue: {} },
         { provide: PrismaService, useValue: prisma },
         { provide: PricingService, useValue: {} },
         { provide: NotificationsService, useValue: notificationsService },

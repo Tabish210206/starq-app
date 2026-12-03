@@ -6,10 +6,13 @@ import { UpdateComplaintDto } from '../complaints/complaints.dto';
 import { CreatePartnerDto, UpdatePartnerAdminDto } from './admin.dto';
 import { normalizeIndianPhone, phoneLookupVariants } from '../auth/phone.util';
 import { generateRandomReferralCode } from '../rewards/referral-code.util';
-import { ApplicationStatus } from '@prisma/client';
+import { ApplicationStatus, BookingStatus } from '@prisma/client';
 import { PrivateStorageService } from '../storage/private-storage.service';
 import * as bcrypt from 'bcryptjs';
 import { calculatePriority } from '../common/time.util';
+import { unpaidStatuses } from '../bookings/booking-payment-view';
+import { lockBooking } from '../bookings/booking-lock';
+import { razorpayClient } from '../payments/razorpay.config';
 
 
 export const REQUEST_STATUSES = ['CONFIRMED', 'ASSIGNMENT_PENDING'];
@@ -215,6 +218,13 @@ export class AdminService {
     else if (status === 'active') where = { status: { in: ACTIVE_STATUSES } };
     else if (status === 'completed') where = { status: { in: ['SERVICE_COMPLETED', 'CUSTOMER_FEEDBACK_PENDING', 'COMPLETED'] } };
     else if (status === 'cancelled') where = { status: { in: ['CANCELLED', 'REFUND_PENDING', 'REFUNDED'] } };
+    else if (status === 'payment-review') where = { OR: [
+      { status: 'REFUND_PENDING' },
+      { status: { in: [...unpaidStatuses, 'CANCELLED'] }, payments: { some: { status: 'captured' } } },
+      { paymentReviewReason: { not: null } },
+      { orderCreationStartedAt: { lte: new Date(Date.now() - 120_000) }, payments: { none: {} } },
+      { payments: { some: { status: 'captured', reconciliationReason: { not: null } } } },
+    ] };
     else if (status) where = { status: status as any };
 
     const bookings = await this.prisma.booking.findMany({
@@ -226,7 +236,7 @@ export class AdminService {
         vehicle: true,
         address: true,
         partner: { include: { user: { select: { id: true, fullName: true, phone: true } } } },
-        payments: { select: { id: true, status: true, amount: true, provider: true } },
+        payments: { select: { id: true, status: true, amount: true, provider: true, reconciliationReason: true } },
       },
       orderBy: status === 'requests' ? { scheduledAt: 'asc' } : { createdAt: 'desc' },
       take,
@@ -413,6 +423,7 @@ export class AdminService {
     const bufferMins = getSchedulingBufferMinutes();
 
     const assignedBooking = await this.prisma.$transaction(async (tx) => {
+      await lockBooking(tx, bookingId);
       // 1. Concurrency guard: Row lock on partner row to serialize concurrent assignments to this partner
       if (typeof tx.$queryRaw === 'function') {
         try {
@@ -522,6 +533,7 @@ export class AdminService {
     const bufferMins = getSchedulingBufferMinutes();
 
     const reassignedBooking = await this.prisma.$transaction(async (tx) => {
+      await lockBooking(tx, bookingId);
       // 1. Concurrency guard: Row lock on new partner
       if (typeof tx.$queryRaw === 'function') {
         try {
@@ -664,40 +676,29 @@ export class AdminService {
   }
 
   async cancelBooking(bookingId: string) {
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: bookingId },
-      include: { payments: true },
-    });
-    if (!booking) throw new NotFoundException('Booking not found');
+    const { booking, newStatus } = await this.prisma.$transaction(async (tx) => {
+      await lockBooking(tx, bookingId);
+      const booking = await tx.booking.findUnique({
+        where: { id: bookingId }, include: { payments: true },
+      });
+      if (!booking) throw new NotFoundException('Booking not found');
 
-    const uncancelable = ['SERVICE_STARTED', 'SERVICE_IN_PROGRESS', 'SERVICE_COMPLETED', 'COMPLETED', 'CANCELLED', 'REFUNDED'];
-    if (uncancelable.includes(booking.status)) {
-      throw new BadRequestException(`Cannot cancel booking in ${booking.status} state.`);
-    }
+      const uncancelable = ['SERVICE_STARTED', 'SERVICE_IN_PROGRESS', 'SERVICE_COMPLETED',
+        'CUSTOMER_FEEDBACK_PENDING', 'COMPLETED', 'CANCELLED', 'REFUND_PENDING', 'REFUNDED'];
+      if (uncancelable.includes(booking.status)) {
+        throw new BadRequestException(`Cannot cancel booking in ${booking.status} state.`);
+      }
 
-    const hasSuccessfulPayment = booking.payments.some((p) => p.status === 'captured');
-    const newStatus = hasSuccessfulPayment ? 'REFUND_PENDING' : 'CANCELLED';
-
-    const txs: any[] = [
-      this.prisma.booking.update({
-        where: { id: booking.id },
-        data: { status: newStatus },
-      }),
-      this.prisma.bookingStatusHistory.create({
+      const newStatus = booking.payments.some((p) => p.status === 'captured') ? 'REFUND_PENDING' : 'CANCELLED';
+      await tx.booking.update({ where: { id: booking.id }, data: { status: newStatus } });
+      await tx.bookingStatusHistory.create({
         data: { bookingId: booking.id, status: newStatus, notes: 'Cancelled by Admin' },
-      }),
-    ];
-
-    if (booking.partnerId) {
-      txs.push(
-        this.prisma.partner.update({
-          where: { id: booking.partnerId },
-          data: { status: 'AVAILABLE' },
-        })
-      );
-    }
-
-    await this.prisma.$transaction(txs);
+      });
+      if (booking.partnerId) {
+        await tx.partner.update({ where: { id: booking.partnerId }, data: { status: 'AVAILABLE' } });
+      }
+      return { booking, newStatus };
+    });
 
     await this.notificationsService.sendNotification(booking.userId, 'Booking Cancelled', `Your booking has been ${newStatus.replace('_', ' ').toLowerCase()}.`, newStatus, booking.id);
 
@@ -709,6 +710,83 @@ export class AdminService {
     }
 
     return this.getBookingDetails(booking.id);
+  }
+
+  async completeRefund(bookingId: string, paymentId: string, refundId: string, adminId: string) {
+    if (typeof refundId !== 'string' || !/^rfnd_[A-Za-z0-9]+$/.test(refundId) || refundId.length > 64) {
+      throw new BadRequestException('A valid Razorpay refund ID is required');
+    }
+    const payment = await this.prisma.payment.findFirst({ where: { id: paymentId, bookingId }, include: { booking: true } });
+    if (!payment) throw new NotFoundException('Booking payment not found');
+    if (payment.providerRefundId === refundId) return this.getBookingDetails(bookingId);
+    const refundEligible = (p: { status: string; reconciliationReason: string | null }, status: BookingStatus) =>
+      p.status === 'captured' && (['REFUND_PENDING', 'CANCELLED'].includes(status) || unpaidStatuses.includes(status) || !!p.reconciliationReason);
+    if (!refundEligible(payment, payment.booking.status) || !payment.providerPaymentId || !payment.providerOrderId) {
+      throw new ConflictException('This payment is not awaiting a refund');
+    }
+    const client = razorpayClient();
+    if (!client) throw new BadRequestException('Razorpay is not configured on the server');
+    // The capture amount comes from Razorpay, never from the booking's expected charge.
+    let charge: Record<string, unknown>;
+    let refund: Record<string, unknown>;
+    try {
+      const [fetchedCharge, fetchedRefund] = await Promise.all([
+        client.payments.fetch(payment.providerPaymentId),
+        client.payments.fetchRefund(payment.providerPaymentId, refundId),
+      ]);
+      charge = fetchedCharge && typeof fetchedCharge === 'object' ? fetchedCharge as Record<string, unknown> : {};
+      refund = fetchedRefund && typeof fetchedRefund === 'object' ? fetchedRefund as Record<string, unknown> : {};
+    } catch {
+      throw new BadRequestException('Could not verify this refund with Razorpay. Check the refund ID and retry.');
+    }
+    const capturedPaise = charge.amount;
+    if (charge.id !== payment.providerPaymentId || charge.order_id !== payment.providerOrderId ||
+        typeof capturedPaise !== 'number' || !Number.isSafeInteger(capturedPaise) || capturedPaise <= 0 ||
+        charge.currency !== payment.currency || charge.status !== 'refunded' || charge.amount_refunded !== capturedPaise ||
+        (payment.capturedAmountPaise !== null && payment.capturedAmountPaise !== capturedPaise)) {
+      throw new BadRequestException('Razorpay must show this payment as fully refunded');
+    }
+    if (refund.id !== refundId || refund.status !== 'processed' || refund.payment_id !== payment.providerPaymentId ||
+        refund.amount !== capturedPaise || refund.currency !== payment.currency) {
+      throw new BadRequestException('Razorpay must show a processed full refund for this payment');
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await lockBooking(tx, bookingId);
+      const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, include: { payments: true } });
+      const current = booking.payments.find((p) => p.id === paymentId);
+      if (!current) throw new NotFoundException('Booking payment not found');
+      if (current.providerRefundId === refundId) return false;
+      if (!refundEligible(current, booking.status)) throw new ConflictException('This payment is not awaiting a refund');
+      if (current.providerPaymentId !== payment.providerPaymentId || current.providerOrderId !== payment.providerOrderId ||
+          (current.capturedAmountPaise !== null && current.capturedAmountPaise !== capturedPaise)) {
+        throw new ConflictException('This payment changed while the refund was being verified. Retry.');
+      }
+      if (await tx.payment.findUnique({ where: { providerRefundId: refundId }, select: { id: true } })) {
+        throw new ConflictException('This refund ID is already recorded on another payment');
+      }
+      await tx.payment.update({
+        where: { id: paymentId },
+        data: {
+          status: 'refunded', providerRefundId: refundId, refundedAt: new Date(), refundedById: adminId,
+          capturedAmountPaise: capturedPaise,
+        },
+      });
+      const fullyRefunded = !booking.payments.some((p) => p.id !== paymentId && p.status === 'captured');
+      const status = fullyRefunded && (unpaidStatuses.includes(booking.status) || ['REFUND_PENDING', 'CANCELLED'].includes(booking.status)) ? 'REFUNDED' : booking.status;
+      if (status !== booking.status) await tx.booking.update({ where: { id: bookingId }, data: { status } });
+      await tx.bookingStatusHistory.create({ data: { bookingId, status, notes: 'Refund processed' } });
+      return true;
+    });
+
+    if (updated) {
+      await this.notificationsService.sendNotification(
+        payment.booking.userId, 'Refund processed',
+        'Razorpay processed a refund to your original payment method. Your bank may take longer to show it.',
+        'REFUNDED', bookingId,
+      ).catch((error: unknown) => this.logger.warn(`Refund notification failed for ${bookingId}: ${error}`));
+    }
+    return this.getBookingDetails(bookingId);
   }
 
   // ==========================================

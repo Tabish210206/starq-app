@@ -451,6 +451,7 @@ class _BookingsTab extends StatelessWidget {
     ('completed', 'Completed'),
     ('PENDING_PAYMENT', 'Unpaid'),
     ('cancelled', 'Cancelled'),
+    ('payment-review', 'Payment review'),
   ];
 
   @override
@@ -679,6 +680,7 @@ Future<void> showBookingDetailsSheet(BuildContext context, AdminBooking b) async
           final d = snap.data;
           final history = (d?['history'] as List?) ?? const [];
           final complaints = (d?['complaints'] as List?) ?? const [];
+          final payments = (d?['payments'] as List?)?.whereType<Map>() ?? const <Map>[];
           return ListView(
             controller: scroll,
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
@@ -698,6 +700,50 @@ Future<void> showBookingDetailsSheet(BuildContext context, AdminBooking b) async
               if (b.addons.isNotEmpty) _kv('Add-ons', b.addons.join(', ')),
               _kv('Amount', _money.format(bk.finalTotalAmount)),
               _kv('Payment', b.paymentStatus == 'captured' ? 'Paid' : b.paymentStatus),
+              if (d?['paymentReviewReason'] case final String reason)
+                _kv('Payment review', reason),
+              for (final payment in payments) ...[
+                if (payment['providerOrderId'] case final String order)
+                  _kv('Order ID', order),
+                if (payment['providerPaymentId'] case final String charge)
+                  _kv('Payment ID', charge),
+                if (payment['providerRefundId'] case final String refund)
+                  _kv('Refund ID', refund),
+                if (payment['status'] == 'captured') ...[
+                  if (payment['reconciliationReason'] case final String reason)
+                    _kv('Payment review', reason),
+                  if (payment['id'] is String && payment['providerPaymentId'] is String &&
+                      (['REFUND_PENDING', 'CANCELLED', 'PENDING_PAYMENT', 'PAYMENT_FAILED', 'PAYMENT_PROCESSING'].contains(d?['status']) ||
+                          payment['reconciliationReason'] != null))
+                    OutlinedButton(
+                      onPressed: () async {
+                        var refundId = '';
+                        final enteredId = await showDialog<String>(
+                          context: ctx,
+                          builder: (dialog) => AlertDialog(
+                            title: const Text('Record processed refund'),
+                            content: TextField(
+                              decoration: const InputDecoration(
+                                labelText: 'Razorpay refund ID',
+                                helperText: 'Copy from the processed refund in Razorpay.',
+                              ),
+                              onChanged: (value) => refundId = value.trim(),
+                            ),
+                            actions: [
+                              TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
+                              TextButton(onPressed: () => Navigator.pop(dialog, refundId), child: const Text('Verify and record')),
+                            ],
+                          ),
+                        );
+                        if (enteredId == null || !ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        final error = await p.completeRefund(b.id, payment['id'] as String, enteredId);
+                        if (context.mounted) _toast(context, error, 'Refund recorded');
+                      },
+                      child: const Text('Record processed refund'),
+                    ),
+                ],
+              ],
               _kv('Partner', b.partnerName ?? 'Not assigned',
                   action: (b.partnerPhone ?? '').isEmpty ? null : () => _call(ctx, b.partnerPhone!)),
               const SizedBox(height: 12),

@@ -631,6 +631,25 @@ describe('RewardsModule', () => {
       );
     });
 
+    it('does not count an extra capture awaiting a staff refund as spend', async () => {
+      mockPrisma.booking.findUnique.mockResolvedValue({
+        id: 'b-comp-2',
+        userId: 'user-comp',
+        status: 'COMPLETED',
+        totalAmount: 499,
+        payments: [
+          { status: 'captured', amount: 499, reconciliationReason: null },
+          { status: 'captured', amount: 499, reconciliationReason: 'Additional capture on order order_1' },
+        ],
+      });
+      mockPrisma.pointsLedger.findFirst.mockResolvedValue(null);
+      mockPrisma.pointsLedger.create.mockResolvedValue({});
+
+      const res = await service.awardBookingCompletionPoints('b-comp-2');
+
+      expect(res.pointsAwarded).toBe(24);
+    });
+
     it('should prevent duplicate points award for already rewarded booking', async () => {
       mockPrisma.booking.findUnique.mockResolvedValue({
         id: 'b-comp-1',

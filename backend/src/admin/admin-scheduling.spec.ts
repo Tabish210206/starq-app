@@ -75,19 +75,19 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
   };
 
   it('1. Different dates: allows multiple bookings on different dates for the same partner', async () => {
-    // Existing booking on 2026-11-20 10:00 UTC (duration 45m + 30m buffer -> occupies until 11:15 UTC)
+    // Existing booking on 2099-11-20 10:00 UTC (duration 45m + 30m buffer -> occupies until 11:15 UTC)
     const existingOnNov20 = {
       id: 'booking-nov20',
       status: 'PARTNER_ASSIGNED',
-      scheduledAt: new Date('2026-11-20T10:00:00.000Z'),
+      scheduledAt: new Date('2099-11-20T10:00:00.000Z'),
       items: [{ serviceVariant: { durationMins: 45 } }],
     };
 
-    // New booking on 2026-11-21 10:00 UTC (duration 45m)
+    // New booking on 2099-11-21 10:00 UTC (duration 45m)
     const targetOnNov21 = {
       id: 'booking-nov21',
       status: 'CONFIRMED',
-      scheduledAt: new Date('2026-11-21T10:00:00.000Z'),
+      scheduledAt: new Date('2099-11-21T10:00:00.000Z'),
       items: [{ serviceVariant: { durationMins: 45 } }],
     };
 
@@ -114,7 +114,7 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
     const existing = {
       id: 'b-existing',
       status: 'PARTNER_ASSIGNED',
-      scheduledAt: new Date('2026-11-20T10:00:00.000Z'),
+      scheduledAt: new Date('2099-11-20T10:00:00.000Z'),
       items: [{ serviceVariant: { durationMins: 45 } }],
     };
 
@@ -122,7 +122,7 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
     const target = {
       id: 'b-target',
       status: 'CONFIRMED',
-      scheduledAt: new Date('2026-11-20T12:00:00.000Z'),
+      scheduledAt: new Date('2099-11-20T12:00:00.000Z'),
       items: [{ serviceVariant: { durationMins: 60 } }],
     };
 
@@ -143,7 +143,7 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
     const existing = {
       id: 'b-existing',
       status: 'PARTNER_ASSIGNED',
-      scheduledAt: new Date('2026-11-20T10:00:00.000Z'),
+      scheduledAt: new Date('2099-11-20T10:00:00.000Z'),
       items: [{ serviceVariant: { durationMins: 60 } }],
     };
 
@@ -151,7 +151,7 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
     const target = {
       id: 'b-target',
       status: 'CONFIRMED',
-      scheduledAt: new Date('2026-11-20T10:30:00.000Z'),
+      scheduledAt: new Date('2099-11-20T10:30:00.000Z'),
       items: [{ serviceVariant: { durationMins: 45 } }],
     };
 
@@ -167,7 +167,7 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
     const existing = {
       id: 'b-existing',
       status: 'PARTNER_ASSIGNED',
-      scheduledAt: new Date('2026-11-20T10:00:00.000Z'),
+      scheduledAt: new Date('2099-11-20T10:00:00.000Z'),
       items: [{ serviceVariant: { durationMins: 45 } }],
     };
 
@@ -175,7 +175,7 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
     const target = {
       id: 'b-target',
       status: 'CONFIRMED',
-      scheduledAt: new Date('2026-11-20T11:00:00.000Z'),
+      scheduledAt: new Date('2099-11-20T11:00:00.000Z'),
       items: [{ serviceVariant: { durationMins: 30 } }],
     };
 
@@ -191,7 +191,7 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
     const existing = {
       id: 'b-existing',
       status: 'PARTNER_ASSIGNED',
-      scheduledAt: new Date('2026-11-20T10:00:00.000Z'),
+      scheduledAt: new Date('2099-11-20T10:00:00.000Z'),
       items: [{ serviceVariant: { durationMins: 45 } }],
     };
 
@@ -199,7 +199,7 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
     const target = {
       id: 'b-target',
       status: 'CONFIRMED',
-      scheduledAt: new Date('2026-11-20T11:15:00.000Z'),
+      scheduledAt: new Date('2099-11-20T11:15:00.000Z'),
       items: [{ serviceVariant: { durationMins: 30 } }],
     };
 
@@ -220,20 +220,20 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
     const cancelled = {
       id: 'b-cancelled',
       status: 'CANCELLED',
-      scheduledAt: new Date('2026-11-20T10:00:00.000Z'),
+      scheduledAt: new Date('2099-11-20T10:00:00.000Z'),
       items: [{ serviceVariant: { durationMins: 60 } }],
     };
     const completed = {
       id: 'b-completed',
       status: 'COMPLETED',
-      scheduledAt: new Date('2026-11-20T10:00:00.000Z'),
+      scheduledAt: new Date('2099-11-20T10:00:00.000Z'),
       items: [{ serviceVariant: { durationMins: 60 } }],
     };
 
     const target = {
       id: 'b-target',
       status: 'CONFIRMED',
-      scheduledAt: new Date('2026-11-20T10:00:00.000Z'),
+      scheduledAt: new Date('2099-11-20T10:00:00.000Z'),
       items: [{ serviceVariant: { durationMins: 45 } }],
     };
 
@@ -254,7 +254,7 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
     const target = {
       id: 'b-target',
       status: 'CONFIRMED',
-      scheduledAt: new Date('2026-11-20T10:00:00.000Z'),
+      scheduledAt: new Date('2099-11-20T10:00:00.000Z'),
       items: [{ serviceVariant: { durationMins: 30 } }],
     };
 
@@ -278,7 +278,7 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
       id: 'b-reassign',
       status: 'PARTNER_ASSIGNED',
       partnerId: 'partner-old',
-      scheduledAt: new Date('2026-11-20T10:00:00.000Z'),
+      scheduledAt: new Date('2099-11-20T10:00:00.000Z'),
       items: [{ serviceVariant: { durationMins: 45 } }],
     };
 
@@ -316,7 +316,7 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
     const target = {
       id: 'b-target',
       status: 'CONFIRMED',
-      scheduledAt: new Date('2026-11-20T10:00:00.000Z'),
+      scheduledAt: new Date('2099-11-20T10:00:00.000Z'),
       items: [{ serviceVariant: { durationMins: 45 } }],
     };
 

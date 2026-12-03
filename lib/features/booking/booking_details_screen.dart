@@ -127,7 +127,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
         builder: (ctx) => AlertDialog(
           title: const Text('Cancellation Window Closed'),
           content: const Text(
-            'Bookings can only be cancelled at least 90 minutes before the scheduled start time.\n\nSince less than 90 minutes remain, free cancellation is no longer available.',
+            'You can cancel in the app only when more than 90 minutes remain before the scheduled start.',
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
@@ -142,7 +142,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Cancel Booking?'),
         content: Text(
-          'Are you sure you want to cancel booking ${booking.bookingNumber}?\n\nIf you have already paid, your refund request will be submitted for administrative review.',
+          'Cancel booking ${booking.bookingNumber}? If your payment was captured, STARQ staff will process the refund manually through Razorpay. Check this booking for updates.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep Booking')),
@@ -273,8 +273,12 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _buildProgressIndicator(booking.status),
+                    if (booking.status == bm.BookingStatus.refundPending || booking.paymentUnderReview)
+                      const Text('STARQ staff are reviewing this payment. Check here for refund updates.'),
+                    if (booking.status == bm.BookingStatus.refunded || booking.hasProcessedRefund)
+                      const Text('Refund processed to your original payment method. Your bank may take longer to show the credit.'),
                     if (booking.status == bm.BookingStatus.confirmed ||
-                        booking.status == bm.BookingStatus.pendingPayment ||
+                        booking.canCheckPayment ||
                         booking.status == bm.BookingStatus.partnerAssigned ||
                         booking.status == bm.BookingStatus.assignmentPending) ...[
                       _buildCancellationBadge(booking),
@@ -441,8 +445,24 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                     icon: const Icon(Icons.support_agent, color: AppColors.primary),
                     label: const Text('Need help with this booking?', style: TextStyle(color: AppColors.primary)),
                   ),
+                  if (booking.canCheckPayment)
+                    AppButton(
+                      text: 'Check payment and continue',
+                      onPressed: () async {
+                        await context.push('/booking-summary', extra: {
+                          'resumeBookingId': booking.id,
+                          'serviceTitle': booking.service?.name,
+                          'servicePrice': booking.finalTotalAmount,
+                          'date': booking.scheduledDate,
+                          'time': booking.scheduledTimeSlot,
+                          'vehicleTitle': booking.vehicle?.displayName,
+                          'locationAddress': booking.address?.fullAddress,
+                        });
+                        if (context.mounted) await provider.fetchBookingById(booking.id);
+                      },
+                    ),
                   if (booking.status == bm.BookingStatus.confirmed ||
-                      booking.status == bm.BookingStatus.pendingPayment ||
+                      booking.canCheckPayment ||
                       booking.status == bm.BookingStatus.partnerAssigned ||
                       booking.status == bm.BookingStatus.assignmentPending) ...[
                     const SizedBox(height: 4),

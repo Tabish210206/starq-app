@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { lockBooking } from '../bookings/booking-lock';
 
 @Injectable()
 export class AssignmentsService {
@@ -9,62 +10,31 @@ export class AssignmentsService {
   constructor(private prisma: PrismaService, private notificationsService: NotificationsService) {}
 
   async autoAssign(bookingId: string) {
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: bookingId },
-      include: { address: true }
-    });
+    const result = await this.prisma.$transaction(async (tx) => {
+      await lockBooking(tx, bookingId);
+      const booking = await tx.booking.findUnique({ where: { id: bookingId } });
+      if (!booking || booking.status !== 'CONFIRMED') return;
 
-    if (!booking) return;
-    if (booking.status !== 'CONFIRMED') {
-      this.logger.log(`Booking ${bookingId} is not in CONFIRMED state. Skipping auto-assign.`);
-      return;
-    }
-
-    // Transition to ASSIGNMENT_PENDING
-    await this.prisma.booking.update({
-      where: { id: booking.id },
-      data: { status: 'ASSIGNMENT_PENDING' }
-    });
-    
-    await this.prisma.bookingStatusHistory.create({
-        data: {
-            bookingId: booking.id,
-            status: 'ASSIGNMENT_PENDING'
+      await tx.booking.update({ where: { id: bookingId }, data: { status: 'ASSIGNMENT_PENDING' } });
+      await tx.bookingStatusHistory.create({ data: { bookingId, status: 'ASSIGNMENT_PENDING' } });
+      const availablePartner = await tx.partner.findFirst({ where: { status: 'AVAILABLE', isActive: true } });
+      if (availablePartner) {
+        const claimed = await tx.partner.updateMany({
+          where: { id: availablePartner.id, status: 'AVAILABLE', isActive: true }, data: { status: 'BUSY' },
+        });
+        if (claimed.count) {
+          await tx.booking.update({
+            where: { id: bookingId }, data: { status: 'PARTNER_ASSIGNED', partnerId: availablePartner.id },
+          });
+          await tx.bookingStatusHistory.create({ data: { bookingId, status: 'PARTNER_ASSIGNED' } });
+          return { booking, availablePartner };
         }
-    });
-
-    // Find an available partner
-    // In a real app we'd match on city/serviceArea, overlapping bookings.
-    // For MVP, find first AVAILABLE partner
-    const availablePartner = await this.prisma.partner.findFirst({
-      where: { 
-        status: 'AVAILABLE',
-        isActive: true,
-        // (MVP matching logic)
       }
+      return { booking, availablePartner: null };
     });
-
+    if (!result) return;
+    const { booking, availablePartner } = result;
     if (availablePartner) {
-      // Assign partner and transition to PARTNER_ASSIGNED
-      await this.prisma.$transaction([
-        this.prisma.booking.update({
-          where: { id: booking.id },
-          data: { 
-            status: 'PARTNER_ASSIGNED',
-            partnerId: availablePartner.id 
-          }
-        }),
-        this.prisma.partner.update({
-          where: { id: availablePartner.id },
-          data: { status: 'BUSY' } // Prevent overlapping assignments
-        }),
-        this.prisma.bookingStatusHistory.create({
-            data: {
-                bookingId: booking.id,
-                status: 'PARTNER_ASSIGNED'
-            }
-        })
-      ]);
       
       this.logger.log(`Assigned booking ${booking.id} to partner ${availablePartner.id}`);
 

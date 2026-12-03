@@ -12,8 +12,8 @@ We use a **Server-to-Server Webhook + Client Checkout** model to ensure payment 
 3. **Webhook Verification (`backend/src/payments/`)**
    - Razorpay fires events to `POST /payments/webhook`.
    - **Signature Verification:** The payload is verified using HMAC SHA256 against `RAZORPAY_WEBHOOK_SECRET`.
-   - **Idempotency Check:** If the mapped `Payment` record is already marked `captured`, the event is safely ignored to prevent double-confirmations.
-   - **State Update:** If valid and uncaptured, `Payment` becomes `captured`, and the associated `Booking` translates to `CONFIRMED`.
+   - **Capture proof:** Only a provider-confirmed capture (webhook entity, or the `/payments/verify` fetch/capture result) with the booking's order, currency and integer paise amount can confirm a booking. A checkout signature alone never does.
+   - **State Update:** Under a booking row lock, `Payment` becomes `captured` and an unpaid `Booking` becomes `CONFIRMED` in one transaction. Replays of the same capture are no-ops; a capture on a cancelled, refunded or otherwise unpayable booking is recorded for staff reconciliation instead (see `docs/REFUND_RUNBOOK.md`).
 
 ## Security Rules
 - NEVER check in `.env` containing live secrets.

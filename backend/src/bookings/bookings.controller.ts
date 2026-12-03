@@ -13,6 +13,11 @@ export class BookingsController {
     return this.bookingsService.create(req.user.id, createBookingDto);
   }
 
+  @Get('checkout/active')
+  activeCheckout(@Request() req) {
+    return this.bookingsService.activeCheckout(req.user.id);
+  }
+
   @Get()
   findAll(@Request() req) {
     return this.bookingsService.findAll(req.user.id);

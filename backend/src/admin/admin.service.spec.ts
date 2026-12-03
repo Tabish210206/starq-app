@@ -65,7 +65,7 @@ describe('AdminService', () => {
       .mockResolvedValueOnce({
         id: 'b1',
         status: 'CONFIRMED',
-        scheduledAt: new Date('2026-11-20T10:00:00.000Z'),
+        scheduledAt: new Date('2099-11-20T10:00:00.000Z'),
         items: [{ serviceVariant: { durationMins: 45 } }],
       } as any)
       .mockResolvedValueOnce({ id: 'b1', status: 'PARTNER_ASSIGNED' } as any);
@@ -82,7 +82,7 @@ describe('AdminService', () => {
     jest.spyOn(prisma.booking, 'findUnique').mockResolvedValue({
       id: 'b1',
       status: 'CONFIRMED',
-      scheduledAt: new Date('2026-11-20T10:00:00.000Z'),
+      scheduledAt: new Date('2099-11-20T10:00:00.000Z'),
     } as any);
     jest.spyOn(prisma.partner, 'findUnique').mockResolvedValue({ id: 'p1', isActive: false } as any);
 

@@ -74,6 +74,8 @@ class Booking {
   final int pointsAwarded;
   final BookingPartner? partner;
   final DateTime createdAt;
+  final bool paymentUnderReview;
+  final bool hasProcessedRefund;
 
   Booking({
     required this.id,
@@ -89,6 +91,8 @@ class Booking {
     this.pointsAwarded = 0,
     this.partner,
     required this.createdAt,
+    this.paymentUnderReview = false,
+    this.hasProcessedRefund = false,
   });
 
   bool get isActive =>
@@ -99,6 +103,11 @@ class Booking {
       status == BookingStatus.arrived ||
       status == BookingStatus.serviceStarted ||
       status == BookingStatus.serviceInProgress;
+
+  bool get canCheckPayment =>
+      status == BookingStatus.pendingPayment ||
+      status == BookingStatus.paymentProcessing ||
+      status == BookingStatus.paymentFailed;
 
   bool get canTrack =>
       status == BookingStatus.partnerAssigned ||
@@ -114,6 +123,14 @@ class Booking {
     switch (status) {
       case BookingStatus.pendingPayment:
         return 'Payment Pending';
+      case BookingStatus.paymentProcessing:
+        return 'Verifying Payment';
+      case BookingStatus.paymentFailed:
+        return 'Payment Not Completed';
+      case BookingStatus.refundPending:
+        return 'Refund Pending';
+      case BookingStatus.refunded:
+        return 'Refunded';
       case BookingStatus.confirmed:
         return 'Confirmed';
       case BookingStatus.partnerAssigned:
@@ -246,6 +263,8 @@ class Booking {
           ? BookingPartner.fromJson(Map<String, dynamic>.from(json['partner'] as Map))
           : null,
       createdAt: createdAt,
+      paymentUnderReview: json['paymentUnderReview'] == true,
+      hasProcessedRefund: json['hasProcessedRefund'] == true,
     );
   }
 

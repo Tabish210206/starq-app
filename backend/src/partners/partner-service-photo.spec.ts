@@ -19,6 +19,7 @@ describe('PartnersService - Vehicle Photos & Lifecycle Verification', () => {
 
   beforeEach(async () => {
     prisma = {
+      $transaction: jest.fn(function (this: any, work: any) { return typeof work === 'function' ? work(this) : Promise.all(work); }),
       partner: {
         findUnique: jest.fn(),
         update: jest.fn(),
@@ -108,7 +109,7 @@ describe('PartnersService - Vehicle Photos & Lifecycle Verification', () => {
       const res = await service.updateBookingStatus('u1', 'b1', 'SERVICE_STARTED');
       expect(res.status).toBe('SERVICE_STARTED');
       expect(prisma.booking.update).toHaveBeenCalledWith({
-        where: { id: 'b1' },
+        where: { id: 'b1', partnerId: 'p1', status: 'PARTNER_ARRIVED' },
         data: { status: 'SERVICE_STARTED' },
       });
     });

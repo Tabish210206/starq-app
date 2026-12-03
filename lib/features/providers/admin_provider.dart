@@ -364,6 +364,12 @@ class AdminProvider extends ChangeNotifier {
   Future<String?> cancelBooking(String bookingId) =>
       _mutate(() async => _apiClient.patch('/admin/bookings/$bookingId/cancel'));
 
+  Future<String?> completeRefund(String bookingId, String paymentId, String refundId) =>
+      _mutate(() async => _apiClient.patch(
+        '/admin/bookings/$bookingId/payments/$paymentId/refund',
+        data: {'refundId': refundId},
+      ));
+
   Future<String?> updateComplaint(String id, {String? status, String? adminNotes}) => _mutate(() async {
         await _apiClient.patch('/admin/complaints/$id', data: {
           if (status != null) 'status': status,

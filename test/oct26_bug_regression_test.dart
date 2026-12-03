@@ -286,7 +286,7 @@ void main() {
     });
 
     // 3. Repeated booking submission idempotency test
-    testWidgets('3. A repeated booking submission transmits idempotencyKey and guards against duplicate creation', (tester) async {
+    testWidgets('3. A booking submission relies on the server-owned checkout draft, not a device key', (tester) async {
       final mockClient = MockTestApiClient();
       mockClient.postResponse = {
         'id': 'booking_res_1',
@@ -301,11 +301,11 @@ void main() {
         DateTime(2026, 10, 28, 10, 0),
         serviceId: 's_car_ext',
         vehicleId: 'v_car_1',
-        idempotencyKey: 'test_client_key_456',
       );
 
       expect(mockClient.postedPaths, contains('/bookings'));
-      expect(mockClient.postedData.first?['idempotencyKey'], 'test_client_key_456');
+      expect(mockClient.postedData.first?.containsKey('idempotencyKey'), isFalse);
+      expect(mockClient.postedData.first?.containsKey('startNew'), isFalse);
       expect(mockClient.postedData.first?['serviceId'], 's_car_ext');
     });
 
