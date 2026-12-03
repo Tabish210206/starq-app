@@ -421,6 +421,7 @@ void main() {
               data: {
                 'date': DateTime.now().add(const Duration(days: 1)),
                 'addressId': 'verified-addr-99',
+                'date': DateTime.now().toUtc().add(const Duration(days: 1)),
                 'serviceId': 'service-valid-1',
                 'serviceTitle': 'Exterior Wash',
                 'servicePrice': '₹279',

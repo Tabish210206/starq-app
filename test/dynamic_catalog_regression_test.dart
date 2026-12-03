@@ -428,7 +428,7 @@ void main() {
             path: '/booking-summary',
             builder: (context, state) => BookingSummaryScreen(
               data: {
-                'date': DateTime.now().add(const Duration(days: 1)),
+                'date': DateTime.now().toUtc().add(const Duration(days: 1)),
                 'vehicleId': null,
                 'vehicleCategory': 'sedan',
                 'serviceId': 'a0000001-0000-4000-8000-000000000001',

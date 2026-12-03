@@ -39,6 +39,7 @@ class MockServiceApiClient implements ApiClient {
   final List<Map<String, dynamic>?> postedData = [];
   dynamic mockGetResponse = [];
   Map<String, dynamic> mockPostResponse = {};
+  Map<String, dynamic> mockQuoteResponse = {};
 
   @override
   Future<Response<T>> get<T>(
@@ -71,7 +72,11 @@ class MockServiceApiClient implements ApiClient {
     postedData.add(lastPostedData);
     return Response<T>(
       requestOptions: RequestOptions(path: path),
-      data: mockPostResponse as T,
+      data: (switch (path) {
+        '/pricing/quote' => mockQuoteResponse,
+        '/payments/verify' => {'success': true},
+        _ => mockPostResponse,
+      }) as T,
       statusCode: 200,
     );
   }
@@ -254,6 +259,37 @@ void main() {
       expect(capturedExtra!['servicePrice'], '₹299');
     });
 
+    for (final (slot, message) in [
+      (null, 'Please select a date and time before continuing.'),
+      (DateTime.utc(2000), 'Cannot book a service slot in the past.'),
+    ]) {
+      testWidgets('Checkout blocks a ${slot == null ? 'missing' : 'past'} slot', (tester) async {
+        final mockApi = MockServiceApiClient();
+        await tester.pumpWidget(
+          ChangeNotifierProvider(
+            create: (_) => BookingProvider(mockApi),
+            child: MaterialApp(
+              home: BookingSummaryScreen(
+                data: {
+                  'addressId': 'addr_valid_123',
+                  'serviceId': 'service_valid_123',
+                  'vehicleId': 'veh_test_123',
+                  'date': slot,
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Continue to Payment'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining(message), findsOneWidget);
+        expect(mockApi.postedPaths, isNot(contains('/bookings')));
+      });
+    }
+
     testWidgets('BookingSummaryScreen stops submission and displays SnackBar when serviceId is missing', (tester) async {
       final mockApi = MockServiceApiClient();
       final bookingProvider = BookingProvider(mockApi);
@@ -270,6 +306,7 @@ void main() {
               data: {
                 'date': DateTime.now().add(const Duration(days: 1)),
                 'addressId': 'addr_valid_123',
+                'date': DateTime.now().toUtc().add(const Duration(days: 1)),
                 // serviceId intentionally omitted/empty
                 'serviceTitle': 'Unknown Wash',
                 'servicePrice': '₹249',
@@ -297,23 +334,21 @@ void main() {
       final mockApi = MockServiceApiClient();
       mockApi.mockPostResponse = {
         'bookingId': 'b_service_test_1',
-        'checkoutState': 'pending',
+        'checkoutState': 'confirmed',
         'amountPaise': 29900,
       };
       final bookingProvider = BookingProvider(mockApi);
-
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider<BookingProvider>.value(value: bookingProvider),
-            ChangeNotifierProvider<BookingFlowProvider>(create: (_) => BookingFlowProvider()),
-          ],
-          child: MaterialApp(
-            theme: ThemeData(useMaterial3: false, splashFactory: NoSplash.splashFactory),
-            home: BookingSummaryScreen(
+      final scheduledAt = DateTime.now().toUtc().add(const Duration(days: 1));
+      final router = GoRouter(
+        initialLocation: '/booking-summary',
+        routes: [
+          GoRoute(
+            path: '/booking-summary',
+            builder: (context, state) => BookingSummaryScreen(
               data: {
                 'date': DateTime.now().add(const Duration(days: 1)),
                 'addressId': 'addr_valid_123',
+                'date': scheduledAt,
                 'serviceId': '9eaa3c73-830c-402f-afae-106488ec19c6',
                 'serviceTitle': 'Basic Wash',
                 'servicePrice': '₹299',
@@ -322,6 +357,24 @@ void main() {
                 'vehiclePlate': 'DL 01 AB 1234',
               },
             ),
+          ),
+          GoRoute(
+            path: '/order-confirmed',
+            builder: (context, state) => const Scaffold(body: Text('Order confirmed')),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<BookingProvider>.value(value: bookingProvider),
+            ChangeNotifierProvider<BookingFlowProvider>(create: (_) => BookingFlowProvider()),
+          ],
+          child: MaterialApp.router(
+            theme: ThemeData(useMaterial3: false, splashFactory: NoSplash.splashFactory),
+            routerConfig: router,
           ),
         ),
       );
@@ -338,6 +391,8 @@ void main() {
       expect(bookingPayload?['serviceId'], '9eaa3c73-830c-402f-afae-106488ec19c6');
       expect(bookingPayload?['addressId'], 'addr_valid_123');
       expect(bookingPayload?['vehicleId'], 'veh_test_123');
+      expect(bookingPayload?['scheduledAt'], scheduledAt.toIso8601String());
+      expect(find.text('Order confirmed'), findsOneWidget);
     });
 
     test('BookingProvider.createBooking rejects missing or empty serviceId without transmitting empty string', () async {
@@ -406,6 +461,13 @@ void main() {
 
     testWidgets('BookingSummaryScreen displays zero convenience fee and total equals base price', (tester) async {
       final mockApi = MockServiceApiClient();
+      mockApi.mockQuoteResponse = {
+        'serviceName': 'Exterior Wash',
+        'basePrice': 249,
+        'convenienceFee': 0,
+        'subtotal': 249,
+        'total': 249,
+      };
       final bookingProvider = BookingProvider(mockApi);
 
       await tester.pumpWidget(
@@ -421,7 +483,7 @@ void main() {
                 'addressId': 'addr_valid_123',
                 'serviceId': '9eaa3c73-830c-402f-afae-106488ec19c6',
                 'serviceTitle': 'Exterior Wash',
-                'servicePrice': '₹249',
+                'servicePrice': '₹199',
                 'vehicleId': 'veh_test_123',
                 'vehicleLabel': 'Honda City',
                 'vehiclePlate': 'DL 01 AB 1234',
@@ -439,7 +501,6 @@ void main() {
 
     testWidgets('BookingSummaryScreen fails safely and displays error SnackBar if booking creation fails', (tester) async {
       final mockApi = MockServiceApiClient();
-      mockApi.mockPostResponse = {};
       final bookingProvider = BookingProvider(mockApi);
 
       await tester.pumpWidget(
@@ -454,6 +515,7 @@ void main() {
               data: {
                 'date': DateTime.now().add(const Duration(days: 1)),
                 'addressId': 'addr_valid_123',
+                'date': DateTime.now().toUtc().add(const Duration(days: 1)),
                 'serviceId': '9eaa3c73-830c-402f-afae-106488ec19c6',
                 'serviceTitle': 'Exterior Wash',
                 'servicePrice': '₹249',
@@ -471,6 +533,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(SnackBar), findsOneWidget);
+      expect(mockApi.postedPaths, contains('/bookings'));
       expect(find.textContaining('did not provide a valid payment amount'), findsOneWidget);
     });
 

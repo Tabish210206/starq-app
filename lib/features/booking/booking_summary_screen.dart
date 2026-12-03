@@ -409,10 +409,12 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                   }
 
                   final date = dataParams['date'] as DateTime?;
-                  if (date == null || !date.toUtc().isAfter(DateTime.now().toUtc())) {
+                  if (date == null || !date.isAfter(DateTime.now())) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Cannot book a service slot in the past. Please select an upcoming date and time.'),
+                      SnackBar(
+                        content: Text(date == null
+                            ? 'Please select a date and time before continuing.'
+                            : 'Cannot book a service slot in the past. Please select an upcoming date and time.'),
                         backgroundColor: Colors.red,
                       ),
                     );
