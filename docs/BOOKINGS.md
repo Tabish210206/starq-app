@@ -1,7 +1,10 @@
 # Booking Lifecycle
 
 ## Engine
-- `POST /bookings` requires an `idempotencyKey`. After address and vehicle ownership checks, the same user and key can only replay the original payload. The booking, quote, and token are stored in one transaction.
+- Checkout identity is server-owned: each user has at most one open checkout draft (`CheckoutAttempt` with `closedAt` null, enforced by a partial unique index). While one is open, `POST /bookings` returns that draft with `resumed: true` and its saved details (`draft`: service, add-ons, vehicle, address, time, points) on any device, whatever form was submitted. Double taps and concurrent devices converge on the same booking and order.
+- A distinct booking starts only when the request sets `startNew: true` and `replacesBookingId` to the open draft the customer was shown, and the response's `canStartNew` was true: no order was ever requested, the order is payable with every Razorpay payment failed, or Razorpay confirms every charge failed or was fully refunded. The replaced unpaid booking is cancelled; a late capture on it goes to staff review. A paid or settled draft closes automatically, and payment confirmation closes it.
+- `GET /bookings/checkout/active` returns the open draft (or `{ active: false }`) after reconciling it with Razorpay.
+- The booking, quote and draft are stored in one transaction.
 - The server calculates the charge from its quote and sends an integer `amountPaise` to checkout. Client-supplied amounts are not trusted.
 - `POST /payments/retry/:bookingId` reconciles any existing Razorpay order before allowing checkout. The API sends `orderId` only when that order is payable; other responses report the current `checkoutState`.
 

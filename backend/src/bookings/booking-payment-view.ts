@@ -6,7 +6,8 @@ export function paymentUnderReview(booking: Pick<Booking, 'paymentReviewReason' 
   payments: Pick<Payment, 'status' | 'reconciliationReason'>[];
 }) {
   return !!booking.paymentReviewReason || booking.payments.some((payment) =>
-    payment.status === 'captured' && (!!payment.reconciliationReason || unpaidStatuses.includes(booking.status)));
+    payment.status === 'captured' &&
+      (!!payment.reconciliationReason || unpaidStatuses.includes(booking.status) || booking.status === 'CANCELLED'));
 }
 
 export function withoutPaymentMetadata<T extends Pick<Booking, 'paymentReviewReason' | 'orderCreationStartedAt'>>(booking: T) {

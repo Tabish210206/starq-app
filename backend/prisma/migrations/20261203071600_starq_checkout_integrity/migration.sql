@@ -21,13 +21,15 @@ CREATE INDEX "Payment_providerOrderId_idx" ON "Payment"("providerOrderId");
 CREATE UNIQUE INDEX "Payment_providerRefundId_key" ON "Payment"("providerRefundId");
 
 CREATE TABLE "CheckoutAttempt" (
-  "userId" TEXT NOT NULL,
-  "key" TEXT NOT NULL,
-  "payloadHash" TEXT NOT NULL,
   "bookingId" TEXT NOT NULL,
+  "userId" TEXT NOT NULL,
   "quote" JSONB NOT NULL,
-  CONSTRAINT "CheckoutAttempt_pkey" PRIMARY KEY ("userId", "key"),
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "closedAt" TIMESTAMP(3),
+  CONSTRAINT "CheckoutAttempt_pkey" PRIMARY KEY ("bookingId"),
   CONSTRAINT "CheckoutAttempt_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT "CheckoutAttempt_bookingId_fkey" FOREIGN KEY ("bookingId") REFERENCES "Booking"("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
-CREATE UNIQUE INDEX "CheckoutAttempt_bookingId_key" ON "CheckoutAttempt"("bookingId");
+CREATE INDEX "CheckoutAttempt_userId_idx" ON "CheckoutAttempt"("userId");
+-- Server-owned checkout identity: every device of a user resumes the same open draft.
+CREATE UNIQUE INDEX "CheckoutAttempt_one_open_per_user" ON "CheckoutAttempt"("userId") WHERE "closedAt" IS NULL;

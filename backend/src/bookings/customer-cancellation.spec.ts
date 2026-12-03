@@ -15,6 +15,7 @@ describe('BookingsService - Customer Booking Cancellation & Cutoff Rules', () =>
     prisma = {
       $transaction: jest.fn((callback) => callback(prisma)),
       $queryRaw: jest.fn(),
+      checkoutAttempt: { findFirst: jest.fn().mockResolvedValue(null), updateMany: jest.fn() },
       booking: {
         findUnique: jest.fn(),
         findFirst: jest.fn(),

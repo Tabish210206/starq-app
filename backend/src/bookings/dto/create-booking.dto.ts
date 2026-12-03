@@ -1,4 +1,4 @@
-import { IsString, IsArray, IsOptional, IsDateString, IsNotEmpty, MaxLength, IsInt, Min } from 'class-validator';
+import { IsString, IsArray, IsOptional, IsDateString, IsInt, Min, IsBoolean } from 'class-validator';
 
 export class CreateBookingDto {
   @IsString()
@@ -20,10 +20,15 @@ export class CreateBookingDto {
   @IsDateString()
   scheduledAt: string;
 
+  /** Explicitly start a distinct booking instead of resuming the open checkout draft. */
+  @IsOptional()
+  @IsBoolean()
+  startNew?: boolean;
+
+  /** The open draft the customer was shown and chose to replace; required with startNew. */
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  @MaxLength(128)
-  idempotencyKey?: string;
+  replacesBookingId?: string;
 
   @IsOptional()
   @IsInt()

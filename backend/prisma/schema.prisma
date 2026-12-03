@@ -241,16 +241,17 @@ model Booking {
 }
 
 model CheckoutAttempt {
-  userId      String
-  key         String
-  payloadHash String
-  bookingId   String @unique
-  quote       Json
+  bookingId String    @id
+  userId    String
+  quote     Json
+  createdAt DateTime  @default(now())
+  // A user has at most one open draft (partial unique index in the migration).
+  closedAt  DateTime?
 
   user    User    @relation(fields: [userId], references: [id])
   booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
 
-  @@id([userId, key])
+  @@index([userId])
 }
 
 model Notification {

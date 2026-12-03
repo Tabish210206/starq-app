@@ -471,19 +471,20 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                       return;
                     }
 
-                    final me = context.read<AuthProvider?>()?.currentUser;
+                    Future<Map<String, dynamic>> submit([String? replacesBookingId]) async {
+                      final response = await provider.createBooking(
+                        addressId, date, vehicleId: vId, serviceId: serviceId,
+                        vehicleCategory: vehicleCategory, pointsToRedeem: discountAmount,
+                        replacesBookingId: replacesBookingId,
+                      );
+                      if (response == null) {
+                        throw CheckoutException(provider.error ?? 'Could not create or find the booking.');
+                      }
+                      return response;
+                    }
                     await _checkout(
-                      () async {
-                        final response = await provider.createBooking(
-                          addressId, date, vehicleId: vId, serviceId: serviceId,
-                          vehicleCategory: vehicleCategory, accountId: me?.id,
-                          pointsToRedeem: discountAmount,
-                        );
-                        if (response == null) {
-                          throw CheckoutException(provider.error ?? 'Could not create or find the booking.');
-                        }
-                        return response;
-                      },
+                      submit,
+                      startNew: submit,
                       serviceTitle: serviceTitle.toString(), vehicleTitle: vehicleDisplayText,
                       address: (locationAddress.isNotEmpty ? locationAddress : locationLabel).toString(),
                       time: time.toString(), estimatedPaise: estimatedPaise,
@@ -505,6 +506,7 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
 
   Future<void> _checkout(
     Future<Map<String, dynamic>> Function() load, {
+    Future<Map<String, dynamic>> Function(String replacesBookingId)? startNew,
     required String serviceTitle,
     required String vehicleTitle,
     required String address,
@@ -523,6 +525,35 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
     try {
       var response = await load();
       if (!mounted) return;
+      final draft = response['draft'];
+      if (response['resumed'] == true && draft is Map) {
+        // The account already has an open checkout (perhaps from another device or an earlier
+        // session). Show exactly that booking; never pay for it under this form's details.
+        final saved = draft.cast<String, dynamic>();
+        setState(() {
+          _isSubmitting = false;
+          _isCheckingOrder = false;
+        });
+        final choice = await _reviewSavedBooking(response, saved);
+        if (!mounted || choice == null) return;
+        setState(() => _isCheckingOrder = true);
+        if (choice == _SavedBookingChoice.startNew) {
+          if (startNew == null) return;
+          response = await startNew(response['bookingId'] as String);
+          if (!mounted) return;
+          if (response['resumed'] == true) {
+            message('Your earlier booking cannot be replaced yet. Check My Bookings or try again shortly.');
+            return;
+          }
+        } else {
+          final paise = response['amountPaise'];
+          serviceTitle = _savedService(saved);
+          vehicleTitle = _savedVehicle(saved);
+          address = _savedAddress(saved);
+          time = _savedTime(saved);
+          if (paise is int) estimatedPaise = paise;
+        }
+      }
       final bookingId = response['bookingId'];
       final paise = response['amountPaise'];
       if (bookingId is! String || bookingId.isEmpty || paise is! int || paise <= 0) {
@@ -579,7 +610,7 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
       switch (response['checkoutState']) {
         case 'confirmed':
           final booking = response['booking'];
-          final date = booking is Map ? DateTime.tryParse('${booking['scheduledAt']}') : null;
+          final date = booking is Map ? DateTime.tryParse('${booking['scheduledAt']}')?.toLocal() : null;
           context.go('/order-confirmed', extra: {
             'bookingId': bookingId, 'amount': paise / 100, 'date': date ?? widget.data?['date'],
             'timeSlot': time, 'vehicleTitle': vehicleTitle, 'serviceTitle': serviceTitle, 'addressStr': address,
@@ -607,6 +638,89 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
         });
       }
     }
+  }
+
+  static String _savedService(Map<String, dynamic> draft) {
+    final service = draft['service'];
+    final name = service is Map ? '${service['name'] ?? 'Service'}' : 'Service';
+    final addons = (draft['addons'] as List? ?? const []).whereType<Map>().map((a) => '${a['name']}').toList();
+    return addons.isEmpty ? name : '$name + ${addons.join(', ')}';
+  }
+
+  static String _savedVehicle(Map<String, dynamic> draft) {
+    final v = draft['vehicle'];
+    if (v is! Map) return 'Vehicle';
+    final plate = '${v['licensePlate'] ?? ''}'.trim();
+    return '${v['make'] ?? ''} ${v['model'] ?? ''}'.trim() + (plate.isEmpty ? '' : ' · ${plate.toUpperCase()}');
+  }
+
+  static String _savedAddress(Map<String, dynamic> draft) {
+    final a = draft['address'];
+    if (a is! Map) return 'Address';
+    return [a['line1'], a['city']].where((part) => part != null && '$part'.trim().isNotEmpty).join(', ');
+  }
+
+  String _savedTime(Map<String, dynamic> draft) {
+    final at = DateTime.tryParse('${draft['scheduledAt']}');
+    if (at == null) return '--';
+    final ist = IstDateTime.toIst(at);
+    final hour = ist.hour % 12 == 0 ? 12 : ist.hour % 12;
+    return '${ist.day} ${_monthShort(ist.month)} ${ist.year}, $hour:${ist.minute.toString().padLeft(2, '0')} '
+        '${ist.hour < 12 ? 'AM' : 'PM'}';
+  }
+
+  Future<_SavedBookingChoice?> _reviewSavedBooking(Map<String, dynamic> response, Map<String, dynamic> draft) {
+    final paise = response['amountPaise'];
+    final canStartNew = response['canStartNew'] == true;
+    return showModalBottomSheet<_SavedBookingChoice>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('You have an unfinished booking', style: AppTextStyles.subheading),
+              const SizedBox(height: 4),
+              Text('Review it before paying. These are the details it was booked with.',
+                  style: AppTextStyles.body.copyWith(fontSize: 12)),
+              const SizedBox(height: 16),
+              _row(Icons.local_car_wash_outlined, 'Service', _savedService(draft)),
+              const SizedBox(height: 10),
+              _row(Icons.directions_car_outlined, 'Vehicle', _savedVehicle(draft)),
+              const SizedBox(height: 10),
+              _row(Icons.place_outlined, 'Address', _savedAddress(draft)),
+              const SizedBox(height: 10),
+              _row(Icons.schedule, 'Time', _savedTime(draft)),
+              if (paise is int) ...[
+                const SizedBox(height: 10),
+                _row(Icons.currency_rupee, 'Amount', _money(paise)),
+              ],
+              const SizedBox(height: 20),
+              AppButton(
+                text: 'Continue with this booking',
+                onPressed: () => Navigator.of(sheet).pop(_SavedBookingChoice.continueSaved),
+              ),
+              const SizedBox(height: 8),
+              if (canStartNew)
+                Center(
+                  child: TextButton(
+                    onPressed: () => Navigator.of(sheet).pop(_SavedBookingChoice.startNew),
+                    child: const Text('Start a new booking instead'),
+                  ),
+                )
+              else
+                Text(
+                  'A payment on this booking may still be in progress, so a new booking cannot start yet.',
+                  style: AppTextStyles.body.copyWith(fontSize: 12),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _row(IconData icon, String label, String value) {
@@ -660,3 +774,5 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
     return names[month - 1];
   }
 }
+
+enum _SavedBookingChoice { continueSaved, startNew }

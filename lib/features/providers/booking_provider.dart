@@ -1,6 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/network/api_client.dart';
@@ -369,9 +367,8 @@ class BookingProvider extends ChangeNotifier {
     String? vehicleId,
     String? serviceId,
     String? vehicleCategory,
-    String? idempotencyKey,
-    String? accountId,
     int? pointsToRedeem,
+    String? replacesBookingId,
   }) async {
     final effectiveServiceId = (serviceId != null && serviceId.trim().isNotEmpty)
         ? serviceId.trim()
@@ -421,51 +418,15 @@ class BookingProvider extends ChangeNotifier {
         payload['pointsToRedeem'] = pointsToRedeem;
       }
 
-      final prefs = accountId == null ? null : await SharedPreferences.getInstance();
-      final cacheKey = 'active-checkout:$accountId';
-      final previousPrefix = 'checkout:$accountId:';
-      final submittedPayload = jsonEncode(payload);
-      var saved = prefs?.getStringList(cacheKey);
-      var replacing = false;
-      if (prefs != null && saved == null) {
-        final previousKeys = prefs.getKeys().where((key) => key.startsWith(previousPrefix)).toList();
-        if (previousKeys.length > 1) {
-          throw const FormatException('Check your saved bookings or contact support before paying again.');
-        }
-        if (previousKeys.isNotEmpty) {
-          final previousKey = previousKeys.single;
-          final previous = prefs.getStringList(previousKey)!;
-          saved = [previous.first, previousKey.substring(previousPrefix.length), ...previous.skip(1)];
-          if (!await prefs.setStringList(cacheKey, saved)) {
-            throw const FormatException('Could not save your checkout. Please try again.');
-          }
-        }
+      // The server owns checkout identity: while this account has an open draft it returns that
+      // draft (with its saved details) instead of creating another, on any device. A distinct booking
+      // starts only when the customer explicitly replaces the draft they were shown.
+      if (replacesBookingId != null) {
+        payload['startNew'] = true;
+        payload['replacesBookingId'] = replacesBookingId;
       }
-      if (saved != null && saved.length == 3) {
-        final resumed = await retryCheckout(saved[2]);
-        final canReplace = resumed['checkoutState'] == 'closed' && resumed['canRebook'] == true ||
-            resumed['checkoutState'] == 'confirmed' &&
-                (jsonDecode(saved[1]) as Map)['scheduledAt'] != payload['scheduledAt'];
-        if (!canReplace) return resumed;
-        saved = null;
-        replacing = true;
-      }
-      final random = Random.secure();
-      final key = saved?.first ?? (replacing ? null : idempotencyKey?.trim()) ??
-          base64UrlEncode(List<int>.generate(18, (_) => random.nextInt(256)));
-      final originalPayload = saved?[1] ?? submittedPayload;
-      final request = jsonDecode(originalPayload) as Map<String, dynamic>;
-      request['idempotencyKey'] = key;
-      if (prefs != null && saved == null && !await prefs.setStringList(cacheKey, [key, originalPayload])) {
-        throw const FormatException('Could not save your checkout. Please try again.');
-      }
-
-      final response = await _apiClient.post('/bookings', data: request);
+      final response = await _apiClient.post('/bookings', data: payload);
       final result = response.data as Map<String, dynamic>;
-      final bookingId = result['bookingId'];
-      if (prefs != null && bookingId is String && bookingId.isNotEmpty) {
-        await prefs.setStringList(cacheKey, [key, originalPayload, bookingId]);
-      }
       return result;
     } catch (e) {
       _error = e.toString();
@@ -474,6 +435,12 @@ class BookingProvider extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
     }
+  }
+
+  /// The account's open checkout draft, or `{'active': false}`.
+  Future<Map<String, dynamic>> activeCheckout() async {
+    final response = await _apiClient.get('/bookings/checkout/active');
+    return response.data as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>> retryCheckout(String bookingId) async {

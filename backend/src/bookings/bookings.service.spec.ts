@@ -19,6 +19,7 @@ describe('BookingsService', () => {
         {
           provide: PrismaService,
           useValue: {
+            checkoutAttempt: { findFirst: jest.fn().mockResolvedValue(null), updateMany: jest.fn() },
             address: { findFirst: jest.fn(), create: jest.fn() },
             vehicle: { findFirst: jest.fn(), create: jest.fn() },
             vehicleType: { findFirst: jest.fn(), create: jest.fn() },

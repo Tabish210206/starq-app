@@ -1,10 +1,9 @@
-import { Injectable, BadRequestException, ConflictException, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
 import { CheckoutAttempt, Prisma } from '@prisma/client';
-import { createHash } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { PricingService } from '../pricing/pricing.service';
-import { PaymentsService } from '../payments/payments.service';
+import { CheckoutSnapshot, PaymentsService } from '../payments/payments.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { parseScheduledAt, isPastScheduledTime } from '../common/time.util';
 import { RewardsService } from '../rewards/rewards.service';
@@ -13,6 +12,12 @@ import { lockBooking } from './booking-lock';
 import { paymentUnderReview, withoutPaymentMetadata } from './booking-payment-view';
 
 const customerPaymentFields = { status: true, reconciliationReason: true } satisfies Prisma.PaymentSelect;
+const draftDetails = {
+  vehicle: { select: { id: true, make: true, model: true, licensePlate: true } },
+  address: { select: { id: true, line1: true, line2: true, city: true } },
+  items: { select: { serviceVariant: { select: { service: { select: { id: true, name: true } } } } } },
+  addons: { select: { serviceAddon: { select: { id: true, name: true } } } },
+} satisfies Prisma.BookingInclude;
 
 function customerBooking<T extends Parameters<typeof paymentUnderReview>[0] & {
   orderCreationStartedAt: Date | null;
@@ -36,8 +41,21 @@ export class BookingsService {
   ) {}
 
 
+  /**
+   * Starts checkout, or resumes the user's open checkout draft from any device. The draft is the
+   * server-owned checkout identity: while one is open, a submitted form never creates a second booking
+   * unless the customer explicitly starts a new booking and the open draft cannot still be charged.
+   */
   async create(userId: string, createBookingDto: CreateBookingDto) {
-    const key = createBookingDto.idempotencyKey?.trim();
+    const open = await this.prisma.checkoutAttempt.findFirst({ where: { userId, closedAt: null } });
+    if (open) {
+      const replace = createBookingDto.startNew === true && createBookingDto.replacesBookingId === open.bookingId;
+      const { closed, snapshot } = replace || !(await this.draftIsLive(userId, open.bookingId))
+        ? await this.paymentsService.closeDraft(userId, open.bookingId)
+        : { closed: false, snapshot: undefined };
+      if (!closed) return this.draftView(userId, open, snapshot, true);
+    }
+
     const serviceId = createBookingDto.serviceId?.trim();
     const addonIds = [...(createBookingDto.addonIds ?? [])].sort();
     const addressId = createBookingDto.addressId?.trim();
@@ -70,20 +88,6 @@ export class BookingsService {
       throw new BadRequestException('Points to redeem must be a non-negative integer');
     }
 
-    const payloadHash = createHash('sha256').update(JSON.stringify({
-      serviceId, addonIds, address: addressId || inlineAddress, vehicleId: requestedVehicleId || null,
-      scheduledAt: cleanDate.toISOString(), pointsToRedeem,
-    })).digest('hex');
-    const attemptWhere = { userId_key: { userId, key } };
-    const resume = async (attempt: CheckoutAttempt) => {
-      if (attempt.payloadHash !== payloadHash) throw new ConflictException('Checkout key was already used with different booking details');
-      return { ...await this.paymentsService.retryOrder(userId, attempt.bookingId), quote: attempt.quote };
-    };
-    if (key) {
-      const existing = await this.prisma.checkoutAttempt.findUnique({ where: attemptWhere });
-      if (existing) return resume(existing);
-    }
-
     const address = addressId ? await this.prisma.address.findFirst({ where: { id: addressId, userId } }) : null;
     if (addressId && !address) throw new BadRequestException('Selected address not found or does not belong to you');
     if (address?.line2?.startsWith('[ARCHIVED]')) throw new BadRequestException('Selected address has been archived');
@@ -114,7 +118,6 @@ export class BookingsService {
         `Service '${service.name}' (${service.category}) is not compatible with vehicle type '${vehicle.vehicleType.name}'`,
       );
     }
-    if (!key || key.length > 128) throw new BadRequestException('A valid checkout idempotency key is required');
     const vehicleId = vehicle.id;
 
     // 5. Get strictly verified Quote
@@ -156,7 +159,7 @@ export class BookingsService {
           },
         });
         const createdAttempt = await tx.checkoutAttempt.create({
-          data: { userId, key, payloadHash, bookingId: booking.id, quote: payableQuote },
+          data: { userId, bookingId: booking.id, quote: payableQuote },
         });
         await tx.bookingStatusHistory.create({
           data: {
@@ -175,12 +178,54 @@ export class BookingsService {
         return createdAttempt;
       });
     } catch (error) {
+      // Another device or a double tap opened the user's draft first: resume that one.
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
-      const existing = await this.prisma.checkoutAttempt.findUnique({ where: attemptWhere });
+      const existing = await this.prisma.checkoutAttempt.findFirst({ where: { userId, closedAt: null } });
       if (!existing) throw error;
-      return resume(existing);
+      return this.draftView(userId, existing, undefined, true);
     }
-    return resume(attempt);
+    return this.draftView(userId, attempt, undefined, false);
+  }
+
+  /** The user's open checkout draft with its saved details, or null when there is none. */
+  async activeCheckout(userId: string) {
+    const open = await this.prisma.checkoutAttempt.findFirst({ where: { userId, closedAt: null } });
+    if (!open) return { active: false as const };
+    if (!(await this.draftIsLive(userId, open.bookingId))) {
+      const { closed, snapshot } = await this.paymentsService.closeDraft(userId, open.bookingId);
+      if (closed) return { active: false as const };
+      return this.draftView(userId, open, snapshot, true);
+    }
+    return this.draftView(userId, open, undefined, true);
+  }
+
+  /** A paid or settled draft no longer holds the user's checkout. */
+  private async draftIsLive(userId: string, bookingId: string) {
+    const booking = await this.prisma.booking.findFirst({ where: { id: bookingId, userId }, select: { status: true } });
+    return !!booking && ['PENDING_PAYMENT', 'PAYMENT_FAILED', 'PAYMENT_PROCESSING'].includes(booking.status);
+  }
+
+  private async draftView(userId: string, attempt: CheckoutAttempt, snapshot: CheckoutSnapshot | undefined, resumed: boolean) {
+    const current = snapshot ?? await this.paymentsService.retryOrder(userId, attempt.bookingId);
+    const booking = await this.prisma.booking.findFirstOrThrow({
+      where: { id: attempt.bookingId, userId }, include: draftDetails,
+    });
+    const quote = attempt.quote as Prisma.JsonObject;
+    return {
+      ...current,
+      active: true as const,
+      resumed,
+      quote,
+      draft: {
+        bookingId: booking.id,
+        scheduledAt: booking.scheduledAt,
+        service: booking.items[0]?.serviceVariant.service ?? null,
+        addons: booking.addons.map((addon) => addon.serviceAddon),
+        vehicle: booking.vehicle,
+        address: booking.address,
+        pointsToRedeem: typeof quote?.discount === 'number' ? quote.discount : 0,
+      },
+    };
   }
 
   async findAll(userId: string) {

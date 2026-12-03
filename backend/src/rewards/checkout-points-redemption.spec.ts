@@ -169,6 +169,7 @@ describe('Checkout STARQ Points Redemption & 30% Max Discount Cap', () => {
 
     beforeEach(async () => {
       prisma = {
+        checkoutAttempt: { findFirst: jest.fn().mockResolvedValue(null), updateMany: jest.fn() },
         booking: {
           findUnique: jest.fn(),
           findUniqueOrThrow: jest.fn(),

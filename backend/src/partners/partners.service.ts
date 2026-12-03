@@ -1,13 +1,21 @@
 import * as crypto from 'crypto';
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Optional } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { PartnerStatus } from '@prisma/client';
+import { PartnerStatus, Prisma } from '@prisma/client';
 import { RewardsService } from '../rewards/rewards.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrivateStorageService } from '../storage/private-storage.service';
 import { withoutPaymentMetadata } from '../bookings/booking-payment-view';
 import { ApplyPartnerDto } from './dto/apply-partner.dto';
 
+
+// The status-guarded update fails when a cancellation or reassignment committed after the job was read.
+function staleJob(error: unknown): never {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+    throw new ConflictException('This job was changed or cancelled. Refresh your jobs.');
+  }
+  throw error;
+}
 
 @Injectable()
 export class PartnersService {
@@ -74,7 +82,7 @@ export class PartnersService {
       this.prisma.booking.update({ where: { id: booking.id, partnerId: partner.id, status: booking.status }, data: { status: 'ASSIGNMENT_PENDING', partnerId: null } }),
       this.prisma.partner.update({ where: { id: partner.id }, data: { status: 'AVAILABLE' } }),
       this.prisma.bookingStatusHistory.create({ data: { bookingId: booking.id, status: 'ASSIGNMENT_PENDING', notes: note } }),
-    ]);
+    ]).catch(staleJob);
     const admins = await this.prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } });
     for (const a of admins) {
       await this.notifications
@@ -215,7 +223,7 @@ export class PartnersService {
         await tx.partner.update({ where: { id: partner.id }, data: { status: 'AVAILABLE' } });
       }
       return updated;
-    });
+    }).catch(staleJob);
 
     // Keep the customer informed at each step.
     const customerMsg: Record<string, [string, string]> = {

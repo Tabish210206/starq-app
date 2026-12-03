@@ -713,7 +713,7 @@ Future<void> showBookingDetailsSheet(BuildContext context, AdminBooking b) async
                   if (payment['reconciliationReason'] case final String reason)
                     _kv('Payment review', reason),
                   if (payment['id'] is String && payment['providerPaymentId'] is String &&
-                      (['REFUND_PENDING', 'PENDING_PAYMENT', 'PAYMENT_FAILED', 'PAYMENT_PROCESSING'].contains(d?['status']) ||
+                      (['REFUND_PENDING', 'CANCELLED', 'PENDING_PAYMENT', 'PAYMENT_FAILED', 'PAYMENT_PROCESSING'].contains(d?['status']) ||
                           payment['reconciliationReason'] != null))
                     OutlinedButton(
                       onPressed: () async {

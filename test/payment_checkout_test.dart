@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -94,6 +95,7 @@ void main() {
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
   setUp(() {
+    dotenv.testLoad(mergeWith: {'API_BASE_URL': 'http://localhost:3000/api/v1'});
     SharedPreferences.setMockInitialValues({});
     AppTextStyles.heading = const TextStyle();
     AppTextStyles.subheading = const TextStyle();
@@ -102,60 +104,23 @@ void main() {
   });
   tearDown(() => messenger.setMockMethodCallHandler(native, null));
 
-  test('a lost create response replays one stable key and then uses the retry API after restart', () async {
+  test('submits the form without a device key and starts new only when replacing a named draft', () async {
     final payloads = <Map>[];
     final api = CheckoutApi((path, payload) {
-      if (path == retryPath) return confirmed;
       payloads.add(payload as Map);
-      if (payloads.length == 1) throw NetworkException();
       return payable;
-    });
-    final date = DateTime.utc(2030, 1, 1);
-    Future<Map<String, dynamic>?> submit(BookingProvider provider, int points) => provider.createBooking(
-      'address-1', date, serviceId: 'service-1', vehicleId: 'vehicle-1', accountId: 'customer-1', pointsToRedeem: points,
-    );
-    final first = BookingProvider(api);
-    expect(await submit(first, 10), isNull);
-    first.dispose();
-    final relaunched = BookingProvider(api);
-    expect(await submit(relaunched, 0), containsPair('orderId', 'order_test'));
-    relaunched.dispose();
-    final reentered = BookingProvider(api);
-    addTearDown(reentered.dispose);
-    expect(await submit(reentered, 5), containsPair('checkoutState', 'confirmed'));
-    expect(payloads.first['idempotencyKey'], isA<String>());
-    expect(payloads.first['pointsToRedeem'], 10);
-    expect(payloads.last, payloads.first);
-    expect(api.requests, ['/bookings', '/bookings', retryPath]);
-  });
-
-  test('a closed saved checkout requires explicit clearance to rebook', () async {
-    final keys = <Object?>[];
-    var retryState = 'review';
-    var canRebook = false;
-    final api = CheckoutApi((path, payload) {
-      if (path == retryPath) return {'bookingId': bookingId, 'amountPaise': 29995, 'checkoutState': retryState, 'canRebook': canRebook};
-      final rebooked = {...payable, 'bookingId': 'booking-new'};
-      if (path == '/payments/retry/booking-new') return rebooked;
-      keys.add((payload as Map)['idempotencyKey']);
-      return keys.length == 1 ? payable : rebooked;
     });
     final provider = BookingProvider(api);
     addTearDown(provider.dispose);
-    Future<Map<String, dynamic>?> submit() => provider.createBooking(
-      'address-1', DateTime.utc(2030, 1, 1), serviceId: 'service-1', vehicleId: 'vehicle-1', accountId: 'customer-1',
-    );
-
-    expect(await submit(), containsPair('bookingId', bookingId));
-    expect(await submit(), containsPair('checkoutState', 'review'));
-    retryState = 'closed';
-    expect(await submit(), containsPair('bookingId', bookingId));
-    canRebook = true;
-    expect(await submit(), containsPair('bookingId', 'booking-new'));
-    expect(await submit(), containsPair('bookingId', 'booking-new'));
-    expect(keys, hasLength(2));
-    expect(keys[1], isNot(keys[0]));
-    expect(api.requests, ['/bookings', retryPath, retryPath, retryPath, '/bookings', '/payments/retry/booking-new']);
+    final date = DateTime.utc(2030, 1, 1);
+    await provider.createBooking('address-1', date, serviceId: 'service-1', vehicleId: 'vehicle-1', pointsToRedeem: 10);
+    await provider.createBooking('address-1', date, serviceId: 'service-1', vehicleId: 'vehicle-1', replacesBookingId: 'booking-old');
+    expect(payloads.first, isNot(contains('idempotencyKey')));
+    expect(payloads.first, isNot(contains('startNew')));
+    expect(payloads.first['pointsToRedeem'], 10);
+    expect(payloads.last, containsPair('startNew', true));
+    expect(payloads.last, containsPair('replacesBookingId', 'booking-old'));
+    expect(api.requests, ['/bookings', '/bookings']);
   });
 
   testWidgets('double tap opens once, sends exact paise, and stays busy until server verification', (tester) async {
@@ -238,5 +203,94 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Confirmed $bookingId at 299.95'), findsOneWidget);
     expect(api.requests, [retryPath]);
+  });
+
+  Map<String, dynamic> savedDraft({bool canStartNew = true}) => {
+    ...payable,
+    'resumed': true,
+    'canStartNew': canStartNew,
+    'draft': {
+      'bookingId': bookingId,
+      'scheduledAt': '2030-01-01T04:30:00.000Z',
+      'service': {'id': 'service-saved', 'name': 'Saved wash'},
+      'addons': [{'id': 'addon-1', 'name': 'Wax'}],
+      'vehicle': {'id': 'vehicle-saved', 'make': 'Maruti', 'model': 'Swift', 'licensePlate': 'up16ab1234'},
+      'address': {'id': 'address-saved', 'line1': '12 Saved Street', 'city': 'Noida'},
+      'pointsToRedeem': 0,
+    },
+  };
+
+  Future<void> showNewForm(WidgetTester tester, CheckoutApi api) async {
+    final provider = BookingProvider(api);
+    final router = GoRouter(initialLocation: '/checkout', routes: [
+      GoRoute(path: '/checkout', builder: (_, __) => BookingSummaryScreen(data: {
+        'addressId': 'address-form',
+        'serviceId': 'service-form',
+        'vehicleId': 'vehicle-form',
+        'serviceTitle': 'Form wash',
+        'servicePrice': 499,
+        'date': DateTime.now().add(const Duration(days: 2)),
+      })),
+      GoRoute(path: '/order-confirmed', builder: (_, state) {
+        final data = state.extra as Map<String, dynamic>;
+        return Scaffold(body: Text('Confirmed ${data['bookingId']} for ${data['serviceTitle']} at ${data['amount']}'));
+      }),
+    ]);
+    addTearDown(provider.dispose);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+      value: provider,
+      child: MaterialApp.router(routerConfig: router),
+    ));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('an open draft from another device is shown and paid with its saved details', (tester) async {
+    final opened = <Object?>[];
+    messenger.setMockMethodCallHandler(native, (call) async {
+      opened.add(call.arguments['amount']);
+      return nativeSuccess;
+    });
+    final api = CheckoutApi((path, _) => path == '/bookings' ? savedDraft() : confirmed);
+    await showNewForm(tester, api);
+    await tester.tap(find.text('Continue to Payment'));
+    await tester.pumpAndSettle();
+    expect(find.text('You have an unfinished booking'), findsOneWidget);
+    expect(find.text('Saved wash + Wax'), findsOneWidget);
+    expect(find.text('Maruti Swift · UP16AB1234'), findsOneWidget);
+    expect(find.text('12 Saved Street, Noida'), findsOneWidget);
+    expect(find.text('1 Jan 2030, 10:00 AM'), findsOneWidget);
+    expect(find.text('₹299.95'), findsWidgets);
+    await tester.tap(find.text('Continue with this booking'));
+    await tester.pumpAndSettle();
+    expect(opened, [29995]);
+    expect(api.requests.where((path) => path != '/pricing/quote'), ['/bookings', '/payments/verify']);
+    expect(find.text('Confirmed $bookingId for Saved wash + Wax at 299.95'), findsOneWidget);
+  });
+
+  testWidgets('starting a new booking names the saved draft it replaces', (tester) async {
+    final bodies = <Map>[];
+    final api = CheckoutApi((path, body) {
+      if (path != '/bookings') return confirmed;
+      bodies.add(body as Map);
+      return bodies.length == 1 ? savedDraft() : {...payable, 'bookingId': 'booking-new', 'amountPaise': 1, 'resumed': false};
+    });
+    await showNewForm(tester, api);
+    await tester.tap(find.text('Continue to Payment'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start a new booking instead'));
+    await tester.pumpAndSettle();
+    expect(bodies.last, containsPair('startNew', true));
+    expect(bodies.last, containsPair('replacesBookingId', bookingId));
+    expect(bodies.last['serviceId'], 'service-form');
+  });
+
+  testWidgets('a draft that may still be charged cannot be replaced from the app', (tester) async {
+    final api = CheckoutApi((path, _) => path == '/bookings' ? savedDraft(canStartNew: false) : confirmed);
+    await showNewForm(tester, api);
+    await tester.tap(find.text('Continue to Payment'));
+    await tester.pumpAndSettle();
+    expect(find.text('Start a new booking instead'), findsNothing);
+    expect(find.textContaining('may still be in progress'), findsOneWidget);
   });
 }

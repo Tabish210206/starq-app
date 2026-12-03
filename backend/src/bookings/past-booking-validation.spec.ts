@@ -14,6 +14,7 @@ describe('Past Booking Validation (BookingsService)', () => {
 
   beforeEach(async () => {
     prisma = {
+      checkoutAttempt: { findFirst: jest.fn().mockResolvedValue(null), updateMany: jest.fn() },
       user: { findUnique: jest.fn() },
       vehicle: { findFirst: jest.fn().mockResolvedValue({ id: 'veh-1', userId: 'user-1' }) },
       service: {

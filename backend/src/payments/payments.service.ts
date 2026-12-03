@@ -14,8 +14,15 @@ import { unpaidStatuses, paymentUnderReview } from '../bookings/booking-payment-
 
 const nonServiceStatuses: BookingStatus[] = ['DRAFT', 'CANCELLED', 'REFUND_PENDING', 'REFUNDED'];
 const uncertainOrder = 'Razorpay order creation requires reconciliation by booking receipt';
+// Longer than any request that could still be creating an order for the reservation.
+const staleReservationMs = 10 * 60_000;
 
 type CheckoutState = 'payable' | 'pending' | 'confirmed' | 'closed' | 'review';
+export type CheckoutSnapshot = {
+  booking: { id: string; status: BookingStatus; scheduledAt: Date; totalAmount: number };
+  bookingId: string; checkoutState: CheckoutState; amountPaise: number; canRebook: boolean; canStartNew: boolean;
+  orderId: string | null | undefined; razorpayKeyId: string | null;
+};
 type ProviderPayment = { id: string; orderId: string; amount: number; currency: string; status: string };
 type ProviderOrder = { id: string; amount: number; currency: string; receipt: string; status: string };
 type BookingWithPayments = Booking & { payments: Payment[] };
@@ -102,14 +109,16 @@ export class PaymentsService {
       });
       const replay = booking.payments.find((p) => p.providerPaymentId === proof.id);
       if (replay) {
+        // Rows stranded by earlier releases: a provider-verified capture on a booking that is not
+        // in a paid state goes to the staff refund queue instead of being treated as settled.
+        const stranded = unpaidStatuses.includes(booking.status) ? 'Capture recorded without booking confirmation'
+          : booking.status === 'CANCELLED' ? 'Capture on a cancelled booking'
+          : null;
         if (replay.providerOrderId === proof.orderId && replay.status === 'captured' &&
-            !replay.reconciliationReason && unpaidStatuses.includes(booking.status)) {
+            !replay.reconciliationReason && stranded) {
           await tx.payment.update({
             where: { id: replay.id },
-            data: {
-              capturedAmountPaise: proof.amount, currency: proof.currency,
-              reconciliationReason: 'Capture recorded without booking confirmation',
-            },
+            data: { capturedAmountPaise: proof.amount, currency: proof.currency, reconciliationReason: stranded },
           });
           return { status: 'reconciliation' as const, booking };
         }
@@ -168,11 +177,12 @@ export class PaymentsService {
       await tx.bookingStatusHistory.create({
         data: { bookingId: booking.id, status: 'CONFIRMED', notes: 'Payment confirmed' },
       });
+      await tx.checkoutAttempt.updateMany({ where: { bookingId: booking.id, closedAt: null }, data: { closedAt: new Date() } });
       return { status: 'success' as const, booking };
     });
 
     const { booking, status } = outcome;
-    if (status === 'reconciliation') this.logger.warn(`Capture needs reconciliation for booking ${booking.id}, payment ${proof.id}`);
+    if (status === 'reconciliation') this.logger.warn(`Capture needs reconciliation for booking ${booking.id}`);
     if (status === 'success') {
       await this.notificationsService.sendNotification(
         booking.userId, 'Payment Successful', 'Your booking is confirmed.', 'CONFIRMED', booking.id,
@@ -273,7 +283,7 @@ export class PaymentsService {
         }
       } catch (error) {
         // A timeout can happen after capture. Webhook or retry will reconcile it.
-        this.logger.warn(`Capture is not yet verified for booking ${booking.id}, order ${orderId}`);
+        this.logger.warn(`Capture is not yet verified for booking ${booking.id}`);
       }
       if (proof?.id === paymentId && proof.orderId === orderId &&
           (proof.status === 'captured' || proof.status === 'refunded')) {
@@ -290,7 +300,7 @@ export class PaymentsService {
     return booking;
   }
 
-  private async checkoutSnapshot(userId: string, bookingId: string, payableOrderId?: string, settledOrderId?: string) {
+  private async checkoutSnapshot(userId: string, bookingId: string, payableOrderId?: string, clearedOrderId?: string) {
     const booking = await this.ownedBooking(userId, bookingId);
     const payment = payableOrderId ? orderPayment(booking, payableOrderId) : undefined;
     const checkoutState: CheckoutState = paymentUnderReview(booking) ? 'review'
@@ -299,23 +309,24 @@ export class PaymentsService {
       : !canPay(booking) ? 'closed'
       : payment && ['created', 'failed', 'signature_failed'].includes(payment.status) ? 'payable'
       : 'pending';
-    const canRebook = checkoutState === 'closed' && (
-      (settledOrderId !== undefined && booking.payments.length > 0 &&
-        booking.payments.every((p) => p.providerOrderId === settledOrderId && p.status === 'refunded')) ||
-      (!booking.orderCreationStartedAt && !booking.payments.length &&
-        !!await this.prisma.checkoutAttempt.findUnique({ where: { bookingId }, select: { bookingId: true } }))
-    );
+    // Nothing can still move money: no order was ever requested, or Razorpay just confirmed that every
+    // payment on the booking's only order failed or was fully refunded and no local capture is open.
+    const neverOrdered = !booking.orderCreationStartedAt && !booking.payments.length;
+    const cleared = clearedOrderId !== undefined &&
+      booking.payments.every((p) => p.providerOrderId === clearedOrderId && p.status !== 'captured');
+    const canRebook = checkoutState === 'closed' && (neverOrdered || cleared);
+    const canStartNew = canRebook || checkoutState === 'payable' || (checkoutState === 'pending' && neverOrdered);
     const amountPaise = payment?.amountPaise ?? Math.round(booking.totalAmount * 100);
     return {
       booking: { id: booking.id, status: booking.status, scheduledAt: booking.scheduledAt, totalAmount: booking.totalAmount },
-      bookingId: booking.id, checkoutState, amountPaise, canRebook,
+      bookingId: booking.id, checkoutState, amountPaise, canRebook, canStartNew,
       orderId: checkoutState === 'payable' ? payableOrderId : null,
       razorpayKeyId: this.getPublicConfig().keyId,
     };
   }
 
   /** Reconcile an order on the same booking; a committed reservation permits only one create call. */
-  async retryOrder(userId: string, bookingId: string) {
+  async retryOrder(userId: string, bookingId: string, reissued = false): Promise<CheckoutSnapshot> {
     await this.ownedBooking(userId, bookingId);
     const client = razorpayClient();
     const mock = mockPaymentsAllowed();
@@ -361,6 +372,15 @@ export class PaymentsService {
           return this.checkoutSnapshot(userId, bookingId);
         }
         if (candidates.length === 1) order = candidates[0];
+        // The order ID reaches the app only after it is stored, so an order lost by a request that ended
+        // long ago cannot be paid and a replacement cannot cause a second charge. Bookings from releases
+        // before checkout drafts returned unstored order IDs to the app and keep the hold.
+        else if (!candidates.length && !knownIds.size && !reissued && booking.orderCreationStartedAt &&
+                 Date.now() - booking.orderCreationStartedAt.getTime() > staleReservationMs &&
+                 await this.prisma.checkoutAttempt.findUnique({ where: { bookingId }, select: { bookingId: true } }) &&
+                 await this.expireReservation(bookingId, booking.orderCreationStartedAt)) {
+          return this.retryOrder(userId, bookingId, true);
+        }
       }
     } catch (error) {
       this.logger.warn(`Could not verify Razorpay order for booking ${bookingId}`);
@@ -399,36 +419,72 @@ export class PaymentsService {
     });
 
     if (mock || (create && recovered.status === 'created')) {
-      return this.checkoutSnapshot(userId, bookingId, recovered.id);
+      return this.checkoutSnapshot(userId, bookingId, recovered.id, recovered.id);
     }
 
     let items: unknown;
     try {
       items = record(await client.orders.fetchPayments(recovered.id)).items;
     } catch {
-      this.logger.warn(`Could not reconcile payments for booking ${bookingId}, order ${recovered.id}`);
+      this.logger.warn(`Could not reconcile payments for booking ${bookingId}`);
       return this.checkoutSnapshot(userId, bookingId);
     }
     if (!Array.isArray(items)) return this.checkoutSnapshot(userId, bookingId);
 
     let mayPay = ['created', 'attempted'].includes(recovered.status);
+    let cleared = true;
+    const refundedIds = new Set<string>();
     for (const item of items) {
       const proof = providerPayment(item);
       if (!proof || proof.orderId !== recovered.id) {
-        mayPay = false;
-      } else if (proof.status === 'captured' || proof.status === 'refunded') {
+        mayPay = cleared = false;
+        continue;
+      }
+      if (proof.status === 'captured' || proof.status === 'refunded') {
         await this.markCaptured(bookingId, proof);
         mayPay = false;
       } else if (proof.status !== 'failed') {
         mayPay = false;
       }
+      if (proof.status === 'refunded') refundedIds.add(proof.id);
+      else if (proof.status !== 'failed') cleared = false;
     }
-    const settledOrderId = recovered.status === 'paid' && items.length > 0 &&
-      items.every((item) => {
-        const proof = providerPayment(item);
-        return proof?.orderId === recovered.id && proof.status === 'refunded';
-      }) ? recovered.id : undefined;
-    return this.checkoutSnapshot(userId, bookingId, mayPay ? recovered.id : undefined, settledOrderId);
+    if (cleared) {
+      // Every charge this server recorded must be one Razorpay now reports as fully refunded.
+      const current = await this.ownedBooking(userId, bookingId);
+      cleared = current.payments.every((p) => !p.providerPaymentId || refundedIds.has(p.providerPaymentId));
+    }
+    return this.checkoutSnapshot(userId, bookingId, mayPay ? recovered.id : undefined, cleared ? recovered.id : undefined);
+  }
+
+  /**
+   * Close the customer's open checkout draft so a distinct booking can start. Refused unless the
+   * provider-backed snapshot shows nothing on the draft can still be charged.
+   */
+  async closeDraft(userId: string, bookingId: string) {
+    const snapshot = await this.retryOrder(userId, bookingId);
+    if (snapshot.checkoutState !== 'confirmed' && !snapshot.canStartNew) return { closed: false, snapshot };
+    await this.prisma.$transaction(async (tx) => {
+      await lockBooking(tx, bookingId);
+      const booking = await this.ownedBooking(userId, bookingId, tx);
+      if (unpaidStatuses.includes(booking.status) && !booking.payments.some((p) => p.status === 'captured')) {
+        await tx.booking.update({ where: { id: bookingId }, data: { status: 'CANCELLED' } });
+        await tx.bookingStatusHistory.create({ data: { bookingId, status: 'CANCELLED', notes: 'Replaced by a new booking' } });
+      }
+      await tx.checkoutAttempt.updateMany({ where: { bookingId, closedAt: null }, data: { closedAt: new Date() } });
+    });
+    return { closed: true, snapshot };
+  }
+
+  private async expireReservation(bookingId: string, startedAt: Date) {
+    const { count } = await this.prisma.booking.updateMany({
+      where: {
+        id: bookingId, orderCreationStartedAt: startedAt, payments: { none: {} },
+        OR: [{ paymentReviewReason: null }, { paymentReviewReason: uncertainOrder }],
+      },
+      data: { orderCreationStartedAt: null, paymentReviewReason: null },
+    });
+    return count === 1;
   }
 
   private releaseOrderReservation(bookingId: string) {
