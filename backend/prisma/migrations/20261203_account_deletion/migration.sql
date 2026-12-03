@@ -15,9 +15,7 @@ UPDATE "BookingStatusHistory" h SET "actorUserId" = p."userId"
 FROM "Booking" b JOIN "Partner" p ON p."id" = b."partnerId"
 WHERE h."bookingId" = b."id" AND h."notes" ~ '^(BEFORE|AFTER)_SERVICE_PHOTO:';
 
--- Legacy declines do not identify the partner; keep the event, not the unattributable free text.
-UPDATE "BookingStatusHistory" SET "notes" = 'Declined by partner'
-WHERE "notes" LIKE 'Declined by partner:%';
+ALTER TABLE "Referral" ALTER COLUMN "referrerId" DROP NOT NULL, ALTER COLUMN "referralCode" DROP NOT NULL;
 
 CREATE TABLE "PartnerUpload" (
   "filename" TEXT NOT NULL,

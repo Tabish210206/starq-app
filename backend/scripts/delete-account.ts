@@ -1,3 +1,5 @@
+import { statSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { AccountDeletionService } from '../src/auth/account-deletion.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { PrivateStorageService } from '../src/storage/private-storage.service';
@@ -5,8 +7,12 @@ import { PrivateStorageService } from '../src/storage/private-storage.service';
 async function main() {
   const [accountId, ...extra] = process.argv.slice(2);
   if (!accountId || extra.length) throw new Error('Usage: delete-account.ts <verified-account-id>');
-  if (!process.env.DATABASE_URL || !process.env.SECURE_DOCS_DIR) {
+  const storageDir = process.env.SECURE_DOCS_DIR;
+  if (!process.env.DATABASE_URL || !storageDir) {
     throw new Error('Set DATABASE_URL and SECURE_DOCS_DIR to the environment that owns the account.');
+  }
+  if (!statSync(storageDir, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`SECURE_DOCS_DIR is not an existing directory: ${resolve(storageDir)}`);
   }
   const prisma = new PrismaService();
   try {

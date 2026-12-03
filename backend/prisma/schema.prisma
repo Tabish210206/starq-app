@@ -355,16 +355,16 @@ model PointsLedger {
 
 model Referral {
   id                  String         @id @default(uuid())
-  referrerId          String
+  referrerId          String?
   refereeId           String         @unique
-  referralCode        String
+  referralCode        String?
   status              ReferralStatus @default(PENDING)
   qualifyingBookingId String?        @unique
   rewardedAt          DateTime?
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @default(now()) @updatedAt
 
-  referrer          User     @relation("UserReferrer", fields: [referrerId], references: [id])
+  referrer          User?    @relation("UserReferrer", fields: [referrerId], references: [id], onDelete: Restrict)
   referee           User     @relation("UserReferee", fields: [refereeId], references: [id])
   qualifyingBooking Booking? @relation(fields: [qualifyingBookingId], references: [id], onDelete: SetNull)
 

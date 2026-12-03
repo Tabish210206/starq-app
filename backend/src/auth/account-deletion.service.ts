@@ -104,7 +104,8 @@ export class AccountDeletionService {
       await tx.complaint.deleteMany({ where: { OR: [{ userId }, { bookingId: { in: ownedIds } }] } });
       await tx.review.deleteMany({ where: { OR: [{ userId }, { bookingId: { in: ownedIds } }] } });
       await tx.pointsLedger.deleteMany({ where: { userId } });
-      await tx.referral.deleteMany({ where: { OR: [{ referrerId: userId }, { refereeId: userId }] } });
+      await tx.referral.deleteMany({ where: { refereeId: userId } });
+      await tx.referral.updateMany({ where: { referrerId: userId }, data: { referrerId: null, referralCode: null } });
       if (user.phone) {
         const phone = normalizeIndianPhone(user.phone);
         await tx.otpCode.deleteMany({ where: { phone: { in: phone ? phoneLookupVariants(phone) : [user.phone] } } });
@@ -120,9 +121,13 @@ export class AccountDeletionService {
       await tx.bookingStatusHistory.deleteMany({ where: { OR: [
         { id: { in: photos } }, { bookingId: { in: abandoned } },
       ] } });
-      await tx.bookingStatusHistory.updateMany({ where: { OR: [
-        { actorUserId: userId }, { bookingId: { in: ownedIds } },
-      ] }, data: { notes: null, actorUserId: null } });
+      await tx.bookingStatusHistory.updateMany({
+        where: { actorUserId: userId }, data: { notes: null, actorUserId: null },
+      });
+      await tx.bookingStatusHistory.updateMany({
+        where: { bookingId: { in: ownedIds }, actorUserId: null, NOT: { notes: { startsWith: 'Declined by partner' } } },
+        data: { notes: null },
+      });
 
       if (abandoned.length) {
         const where = { bookingId: { in: abandoned } };

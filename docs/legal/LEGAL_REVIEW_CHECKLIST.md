@@ -28,7 +28,7 @@ In a clean browser, open the privacy and deletion URLs directly, follow the link
 
 1. Verify account ownership through an approved support workflow. Do not request passwords, one-time codes, identity documents or card details by email. Find the original internal account ID; never delete by an unverified mailbox claim.
 2. Resolve active bookings, assigned jobs and unsettled charges through existing operations first. Keep refund work tied to the order or booking reference, without retaining the deleted profile.
-3. On the service host with the same PostgreSQL and `SECURE_DOCS_DIR`, run from `backend/`: `npm exec -- ts-node scripts/delete-account.ts <verified-account-id>`. A storage or database error is not success; investigate and retry before confirming. Do not run from a host with an empty mount.
+3. On the service host with the same PostgreSQL and `SECURE_DOCS_DIR`, run from `backend/`: `npm exec -- ts-node scripts/delete-account.ts <verified-account-id>`. A storage or database error is not success; investigate and retry before confirming. The command refuses to run if `SECURE_DOCS_DIR` is not an existing directory. It cannot detect an empty or wrong mount, so do not run it from such a host.
 4. Where relevant, route requests to processors (payment, SMS, hosting and other active vendors) under their contracts; confirm what they delete or must retain. The API does not remotely erase payment records, SMS logs, emails, or disaster-recovery backups. Apply the approved support-inbox retention and expire backups on schedule. Re-apply recorded erasures if an older backup is restored.
 5. Confirm completion to the verified requester after the deletion succeeds. State retained categories and timing without including sensitive documents or credentials.
 

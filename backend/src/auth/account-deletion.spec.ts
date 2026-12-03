@@ -2,9 +2,11 @@ import { INestApplication } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { promisify } from 'node:util';
 import { BookingStatus, Role } from '@prisma/client';
 import { AuthModule } from './auth.module';
 import { PrismaModule } from '../prisma/prisma.module';
@@ -12,6 +14,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StorageModule } from '../storage/storage.module';
 import { PrivateStorageService } from '../storage/private-storage.service';
 import { PartnersModule } from '../partners/partners.module';
+import { RewardsService } from '../rewards/rewards.service';
+
+const run = promisify(execFile);
+const backend = join(__dirname, '../..');
 
 // This suite exercises the real migration and is opt-in: never point it at a live database.
 const database = process.env.ACCOUNT_DELETION_TEST_DATABASE_URL;
@@ -20,14 +26,16 @@ const database = process.env.ACCOUNT_DELETION_TEST_DATABASE_URL;
   let prisma: PrismaService;
   let jwt: JwtService;
   let storage: PrivateStorageService;
+  let rewards: RewardsService;
   let directory: string;
   let origin: string;
   const previousStorageDir = process.env.SECURE_DOCS_DIR;
 
-  function request(method: string, accessToken: string, path = '/auth/me', body?: FormData) {
+  function request(method: string, accessToken: string, path = '/auth/me', body?: FormData | object) {
+    const json = body && !(body instanceof FormData) ? JSON.stringify(body) : undefined;
     return fetch(`${origin}${path}`, {
-      method, body,
-      headers: { Authorization: `Bearer ${accessToken}` },
+      method, body: json ?? (body as FormData | undefined),
+      headers: { Authorization: `Bearer ${accessToken}`, ...(json ? { 'Content-Type': 'application/json' } : {}) },
     });
   }
 
@@ -41,6 +49,7 @@ const database = process.env.ACCOUNT_DELETION_TEST_DATABASE_URL;
     prisma = app.get(PrismaService);
     jwt = app.get(JwtService);
     storage = app.get(PrivateStorageService);
+    rewards = app.get(RewardsService, { strict: false });
     await app.listen(0, '127.0.0.1');
     origin = await app.getUrl();
   });
@@ -143,7 +152,9 @@ const database = process.env.ACCOUNT_DELETION_TEST_DATABASE_URL;
     expect(await prisma.notification.count({ where: { userId: user.id } })).toBe(0);
     expect(await prisma.deviceToken.count({ where: { userId: user.id } })).toBe(0);
     expect(await prisma.pointsLedger.count({ where: { userId: user.id } })).toBe(0);
-    expect(await prisma.referral.findUnique({ where: { refereeId: other.user.id } })).toBeNull();
+    expect(await prisma.referral.findUnique({ where: { refereeId: other.user.id } })).toMatchObject({
+      referrerId: null, referralCode: null, status: 'PENDING',
+    });
     expect(await prisma.complaint.findUnique({ where: { id: otherComplaint.id } })).not.toBeNull();
   });
 
@@ -195,6 +206,117 @@ const database = process.env.ACCOUNT_DELETION_TEST_DATABASE_URL;
     expect((await request('GET', token)).status).toBe(200);
     expect(await prisma.address.findUnique({ where: { id: active.addressId } })).toMatchObject({ line1: '123 Private Lane' });
   });
+
+  it('keeps the referee reward pending when the referrer deletes their account', async () => {
+    const referrer = await account([Role.CUSTOMER]);
+    const referee = await account([Role.CUSTOMER]);
+    await prisma.referral.create({ data: {
+      referrerId: referrer.user.id, refereeId: referee.user.id, referralCode: `STARQ${crypto.randomUUID().slice(0, 8)}`,
+    } });
+    expect((await request('DELETE', referrer.token)).status).toBe(200);
+
+    const job = await booking(referee.user.id, 'COMPLETED');
+    await prisma.payment.create({ data: { bookingId: job.id, amount: 99, status: 'captured', providerPaymentId: crypto.randomUUID() } });
+    await expect(rewards.awardReferralRewardIfEligible(job.id)).resolves.toMatchObject({
+      awarded: true, referrerPointsAwarded: 0, refereePointsAwarded: 100,
+    });
+    expect(await prisma.pointsLedger.findMany({ where: { bookingId: job.id }, select: { userId: true, points: true } }))
+      .toEqual([{ userId: referee.user.id, points: 100 }]);
+  });
+
+  it("removes only the deleting partner's attributed decline reasons", async () => {
+    const customer = await account([Role.CUSTOMER]);
+    const leaving = await account([Role.PARTNER]);
+    const staying = await account([Role.PARTNER]);
+    const partner = await prisma.partner.create({ data: { userId: leaving.user.id } });
+    const job = await booking(customer.user.id, 'PARTNER_ASSIGNED', partner.id);
+    const legacy = await prisma.bookingStatusHistory.create({ data: {
+      bookingId: job.id, status: 'ASSIGNMENT_PENDING', notes: 'Declined by partner: legacy reason',
+    } });
+    const others = await prisma.bookingStatusHistory.create({ data: {
+      bookingId: job.id, status: 'ASSIGNMENT_PENDING', notes: 'Declined by partner: other reason', actorUserId: staying.user.id,
+    } });
+    expect((await request('PATCH', leaving.token, `/partners/bookings/${job.id}/reject`, { reason: 'Private reason' })).status).toBe(200);
+    const own = await prisma.bookingStatusHistory.findFirstOrThrow({ where: { bookingId: job.id, actorUserId: leaving.user.id } });
+    expect(own.notes).toBe('Declined by partner: Private reason');
+
+    const history = () => prisma.bookingStatusHistory.findMany({
+      where: { id: { in: [legacy.id, others.id, own.id] } }, select: { id: true, notes: true, actorUserId: true },
+    });
+    expect((await request('DELETE', leaving.token)).status).toBe(200);
+    expect(await history()).toEqual(expect.arrayContaining([
+      { id: legacy.id, notes: legacy.notes, actorUserId: null },
+      { id: others.id, notes: others.notes, actorUserId: staying.user.id },
+      { id: own.id, notes: null, actorUserId: null },
+    ]));
+
+    await prisma.booking.update({ where: { id: job.id }, data: { status: 'CANCELLED' } });
+    await prisma.payment.create({ data: { bookingId: job.id, amount: 99, status: 'captured', providerPaymentId: crypto.randomUUID() } });
+    const cancellation = await prisma.bookingStatusHistory.create({ data: {
+      bookingId: job.id, status: 'CANCELLED', notes: 'Cancelled by Customer: private',
+    } });
+    expect((await request('DELETE', customer.token)).status).toBe(200);
+    expect(await prisma.bookingStatusHistory.findMany({
+      where: { bookingId: job.id }, select: { id: true, notes: true },
+    })).toEqual(expect.arrayContaining([
+      { id: legacy.id, notes: legacy.notes }, { id: others.id, notes: others.notes },
+      { id: own.id, notes: null }, { id: cancellation.id, notes: null },
+    ]));
+  });
+
+  it('applies the deletion migration without rewriting legacy decline reasons', async () => {
+    const schema = `migration_${crypto.randomUUID().replace(/-/g, '')}`;
+    const url = new URL(database!);
+    url.searchParams.set('schema', schema);
+    const work = await mkdtemp(join(tmpdir(), 'starq-migration-'));
+    const migration = '20261203_account_deletion';
+    const source = join(backend, 'prisma');
+    const deploy = () => run(process.execPath, [
+      require.resolve('prisma/build/index.js'), 'migrate', 'deploy', '--schema', join(work, 'schema.prisma'),
+    ], { cwd: backend, env: { ...process.env, DATABASE_URL: url.toString() } });
+    const legacy = new PrismaService({ datasourceUrl: url.toString() });
+    try {
+      await cp(join(source, 'schema.prisma'), join(work, 'schema.prisma'));
+      await cp(join(source, 'migrations'), join(work, 'migrations'), {
+        recursive: true, filter: path => basename(path) !== migration,
+      });
+      await deploy();
+      await legacy.$transaction([
+        legacy.$executeRaw`INSERT INTO "User" ("id", "email", "updatedAt") VALUES ('u', 'legacy@example.test', now())`,
+        legacy.$executeRaw`INSERT INTO "VehicleType" ("id", "name", "updatedAt") VALUES ('t', 'Car', now())`,
+        legacy.$executeRaw`INSERT INTO "Vehicle" ("id", "userId", "vehicleTypeId", "make", "model", "updatedAt") VALUES ('v', 'u', 't', 'M', 'M', now())`,
+        legacy.$executeRaw`INSERT INTO "Address" ("id", "userId", "line1", "city", "updatedAt") VALUES ('a', 'u', 'L', 'C', now())`,
+        legacy.$executeRaw`INSERT INTO "Booking" ("id", "userId", "vehicleId", "addressId", "scheduledAt", "updatedAt") VALUES ('b', 'u', 'v', 'a', now(), now())`,
+        legacy.$executeRaw`INSERT INTO "BookingStatusHistory" ("id", "bookingId", "status", "notes") VALUES ('h', 'b', 'ASSIGNMENT_PENDING', 'Declined by partner: legacy reason')`,
+      ]);
+      await cp(join(source, 'migrations', migration), join(work, 'migrations', migration), { recursive: true });
+      await deploy();
+      expect(await legacy.bookingStatusHistory.findUnique({ where: { id: 'h' }, select: { notes: true, actorUserId: true } }))
+        .toEqual({ notes: 'Declined by partner: legacy reason', actorUserId: null });
+    } finally {
+      await legacy.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await legacy.$disconnect();
+      await rm(work, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('rejects off-app deletion when the private storage directory is missing', async () => {
+    const { user, token } = await account([Role.PARTNER]);
+    const filename = await upload(token, 'id-proof');
+    const script = (storageDir: string) => run(process.execPath, [
+      '-r', 'ts-node/register', join(backend, 'scripts/delete-account.ts'), user.id,
+    ], { cwd: backend, env: { ...process.env, DATABASE_URL: database, SECURE_DOCS_DIR: storageDir, TS_NODE_TRANSPILE_ONLY: 'true' } });
+
+    await expect(script(join(directory, 'missing'))).rejects.toMatchObject({
+      code: 1, stderr: expect.stringContaining('SECURE_DOCS_DIR is not an existing directory'),
+    });
+    expect((await request('GET', token)).status).toBe(200);
+    expect(await prisma.partnerUpload.findUnique({ where: { filename } })).toMatchObject({ userId: user.id });
+
+    await expect(script(directory)).resolves.toMatchObject({ stdout: expect.stringContaining('Account deleted') });
+    expect(storage.hasPrivateFile(filename)).toBe(false);
+    expect((await request('GET', token)).status).toBe(401);
+  }, 60_000);
 
   it('does not report success when the file cannot be removed, and can retry', async () => {
     const { user, token } = await account([Role.PARTNER]);

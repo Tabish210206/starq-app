@@ -437,17 +437,19 @@ export class RewardsService {
         const referrerIdempotencyKey = `ref_reward_referrer_${referral.id}_${booking.id}`;
         const refereeIdempotencyKey = `ref_reward_referee_${referral.id}_${booking.id}`;
 
-        await tx.pointsLedger.create({
-          data: {
-            userId: referral.referrerId,
-            points: REFERRAL_REWARD_POINTS,
-            type: 'earned_referral',
-            description: 'Referral reward: friend completed first booking',
-            bookingId: booking.id,
-            expiresAt,
-            idempotencyKey: referrerIdempotencyKey,
-          },
-        });
+        if (referral.referrerId) {
+          await tx.pointsLedger.create({
+            data: {
+              userId: referral.referrerId,
+              points: REFERRAL_REWARD_POINTS,
+              type: 'earned_referral',
+              description: 'Referral reward: friend completed first booking',
+              bookingId: booking.id,
+              expiresAt,
+              idempotencyKey: referrerIdempotencyKey,
+            },
+          });
+        }
 
         await tx.pointsLedger.create({
           data: {
@@ -464,7 +466,7 @@ export class RewardsService {
         return {
           awarded: true,
           referralId: referral.id,
-          referrerPointsAwarded: REFERRAL_REWARD_POINTS,
+          referrerPointsAwarded: referral.referrerId ? REFERRAL_REWARD_POINTS : 0,
           refereePointsAwarded: REFERRAL_REWARD_POINTS,
         };
       });
