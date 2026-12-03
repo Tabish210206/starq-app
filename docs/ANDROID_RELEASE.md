@@ -1,6 +1,6 @@
 # STARQ Android release
 
-Use Flutter **3.50.1** (see `.fvmrc`), JDK 17, Android SDK platform 36, Build Tools 36.0.0, NDK 27.1.12297006, CMake 3.22.1 and Android SDK Command-line Tools (Flutter runs its `apkanalyzer` to confirm native debug symbols were stripped; without it `flutter build appbundle` fails after Gradle succeeds). Set `JAVA_HOME` and `ANDROID_HOME` to those installations. The checked-in Gradle wrapper supplies Gradle. Flutter generates the ignored `android/local.properties`.
+Use Flutter **3.50.1** (see `.fvmrc`), JDK 17, Android SDK platform 36, Build Tools 36.0.0, the NDK that Flutter 3.50.1 selects (`flutter.ndkVersion`, 28.2.13676358) and Android SDK Command-line Tools (Flutter runs its `apkanalyzer` to confirm native debug symbols were stripped; without it `flutter build appbundle` fails after Gradle succeeds). Set `JAVA_HOME` and `ANDROID_HOME` to those installations. The checked-in Gradle wrapper supplies Gradle. Flutter generates the ignored `android/local.properties`.
 
 ## Owner actions
 
@@ -30,10 +30,10 @@ Create the ignored `.env` in the repository root using the owner's actual API ho
 ```dotenv
 API_BASE_URL=https://YOUR_API_HOST/api/v1
 APP_ENV=production
-GOOGLE_MAPS_API_KEY=
+GOOGLE_MAPS_API_KEY=YOUR_PLAY_RESTRICTED_MAPS_KEY
 ```
 
-Fill the Maps key before distribution. `GOOGLE_MAPS_API_KEY`, `APP_ENV` (if present, `production`) and `RAZORPAY_KEY_ID` (the public key ID only) are optional; `API_BASE_URL` is required. Use plain, unique `KEY=VALUE` lines without comments or quotes. The file is readable inside the bundle. Never copy `backend/.env` or put passwords, signing settings, database URLs, JWT, SMS, or payment secrets in the app's `.env`. The local `.env.example` is for debug only.
+`API_BASE_URL` and `GOOGLE_MAPS_API_KEY` (the Play-restricted key from step 3) are required; the release build embeds this key in the manifest and ignores `MAPS_API_KEY` from `android/local.properties`. `APP_ENV` (if present, `production`) and `RAZORPAY_KEY_ID` (the public key ID only) are optional. Use plain, unique `KEY=VALUE` lines without comments or quotes. The file is readable inside the bundle. Never copy `backend/.env` or put passwords, signing settings, database URLs, JWT, SMS, or payment secrets in the app's `.env`.
 
 From the repository root:
 

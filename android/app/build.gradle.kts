@@ -52,7 +52,7 @@ val validateReleaseInputs = tasks.register("validateReleaseInputs") {
         }
         val publicValues = mapOf(
             "API_BASE_URL" to Regex("""\S+"""),
-            "GOOGLE_MAPS_API_KEY" to Regex("""(?:AIza[A-Za-z0-9_-]{35})?"""),
+            "GOOGLE_MAPS_API_KEY" to Regex("""AIza[A-Za-z0-9_-]{35}"""),
             "RAZORPAY_KEY_ID" to Regex("""(?:rzp_(?:live|test)_[A-Za-z0-9]+)?"""),
             "APP_ENV" to Regex("production"),
         )
@@ -73,18 +73,14 @@ val validateReleaseInputs = tasks.register("validateReleaseInputs") {
         require(isReleaseApiUrl(apiUrl)) {
             "Release .env API_BASE_URL must be HTTPS with a public API hostname and /api/v1 path."
         }
+        require("GOOGLE_MAPS_API_KEY" in seen) {
+            "Release .env requires the Play-restricted GOOGLE_MAPS_API_KEY."
+        }
     }
 }
 
-androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
-    val name = variant.name.replaceFirstChar { it.uppercaseChar() }
-    val guardedTasks = setOf("pre${name}Build", "compileFlutterBuild$name", "validateSigning$name")
-    tasks.matching { it.name in guardedTasks }.configureEach {
-        dependsOn(validateReleaseInputs)
-    }
-}
-
-// Google Maps key: put MAPS_API_KEY=AIza... in android/local.properties (not committed).
+// Debug Google Maps key: put MAPS_API_KEY=AIza... in android/local.properties (not committed).
+// Release builds use only the validated GOOGLE_MAPS_API_KEY from .env.
 val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
@@ -95,10 +91,19 @@ val envMapsKey: String? = clientEnvFile.takeIf { it.isFile }?.readLines()
     ?.substringAfter("=")?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
 val mapsApiKey: String = (localProps.getProperty("MAPS_API_KEY") ?: envMapsKey ?: System.getenv("MAPS_API_KEY") ?: "")
 
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    val name = variant.name.replaceFirstChar { it.uppercaseChar() }
+    val guardedTasks = setOf("pre${name}Build", "compileFlutterBuild$name", "validateSigning$name")
+    tasks.matching { it.name in guardedTasks }.configureEach {
+        dependsOn(validateReleaseInputs)
+    }
+    variant.manifestPlaceholders.put("MAPS_API_KEY", envMapsKey ?: "")
+}
+
 android {
     namespace = "com.starq.app"
-    compileSdk = rootProject.extra["starqCompileSdk"] as Int
-    ndkVersion = rootProject.extra["starqNdkVersion"] as String
+    compileSdk = 36
+    ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

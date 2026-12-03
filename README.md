@@ -16,7 +16,7 @@ Flutter app (customer, service partner and admin in one app) + NestJS/Prisma bac
 
 ## Run locally
 1. `backend/.env` – copy `backend/.env.example` and fill values (DB, JWT, Razorpay, OTP).
-2. `.env` (project root) – copy `.env.example`.
+2. `.env` (project root) – copy `.env.example`. Required in every build mode; the app stops at startup if it is missing.
 3. Windows: double-click **`RUN_STARQ.bat`** (starts backend + installs app on a USB-connected Android phone).
 
 Manual:

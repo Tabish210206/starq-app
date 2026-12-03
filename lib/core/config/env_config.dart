@@ -6,18 +6,12 @@ class EnvConfig {
   static const String androidLoopbackUrl = 'http://127.0.0.1:3000/api/v1';
 
   static Future<void> init() async {
-    if (kReleaseMode) {
-      await dotenv.load(fileName: '.env');
-      return;
-    }
     try {
       await dotenv.load(fileName: '.env');
-    } catch (_) {
-      try {
-        await dotenv.load(fileName: '.env.example');
-      } catch (_) {
-        // Tests and platforms without bundled env files use defaults.
-      }
+    } on FileNotFoundError {
+      throw StateError(
+        'Missing .env asset. Copy .env.example to .env in the project root.',
+      );
     }
   }
 

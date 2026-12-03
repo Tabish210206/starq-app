@@ -1,8 +1,3 @@
-import com.android.build.api.variant.LibraryAndroidComponentsExtension
-
-val starqCompileSdk by extra(36)
-val starqNdkVersion by extra("27.1.12297006")
-
 allprojects {
     repositories {
         google()
@@ -18,22 +13,7 @@ rootProject.layout.buildDirectory.value(newBuildDir)
 
 subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
-    val cmakeStagingDir = rootProject.file(".cxx/$name")
     project.layout.buildDirectory.value(newSubprojectBuildDir)
-    pluginManager.withPlugin("com.android.library") {
-        extensions.configure<LibraryAndroidComponentsExtension> {
-            finalizeDsl { library ->
-                // Compile JNI and Flutter plugins with the same installed SDKs as the app.
-                library.compileSdk = maxOf(library.compileSdk ?: 0, starqCompileSdk)
-                library.ndkVersion = starqNdkVersion
-                val cmake = library.externalNativeBuild.cmake
-                if (cmake.path != null) {
-                    if (cmake.version == null) cmake.version = "3.22.1"
-                    cmake.buildStagingDirectory = cmakeStagingDir
-                }
-            }
-        }
-    }
 }
 subprojects {
     project.evaluationDependsOn(":app")
