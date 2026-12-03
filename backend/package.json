@@ -5,12 +5,13 @@
   "scripts": {
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\"",
-    "start": "nest start",
+    "start": "node dist/main.js",
     "start:dev": "nest start --watch",
-    "start:prod": "node dist/main",
+    "start:prod": "npm start",
     "test": "jest",
     "prisma:seed": "npx prisma db seed",
     "create-admin": "ts-node scripts/create-admin.ts",
+    "seed:play-review": "ts-node scripts/seed-play-review.ts",
     "migrate": "prisma migrate deploy"
   },
   "dependencies": {

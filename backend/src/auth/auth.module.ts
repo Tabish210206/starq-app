@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ConfigService, ConfigModule } from '@nestjs/config';
+import { jwtSecret } from '../config/runtime-config';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './jwt.strategy';
@@ -17,7 +18,7 @@ import { DevMockOtpProvider } from './otp/providers/dev-mock.provider';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: async (configService: ConfigService) => ({
-        secret: configService.get<string>('JWT_SECRET') || 'super_secret_key',
+        secret: jwtSecret(configService.get<string>('JWT_SECRET')),
         signOptions: { expiresIn: '7d' },
       }),
     }),

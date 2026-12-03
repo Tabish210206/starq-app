@@ -18,19 +18,15 @@ import { AdminModule } from './admin/admin.module';
 import { ComplaintsModule } from './complaints/complaints.module';
 import { StorageModule } from './storage/storage.module';
 
-import { Module, Controller, Get } from '@nestjs/common';
-
-@Controller('health')
-class HealthController {
-  @Get()
-  check() { return { ok: true, timestamp: new Date().toISOString() }; }
-}
+import { Module } from '@nestjs/common';
+import { validateEnvironment } from './config/runtime-config';
+import { HealthController } from './health/health.controller';
 
 @Module({
   imports: [
     PricingModule,
     PrismaModule,
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnvironment }),
     AuthModule,
     UsersModule,
     VehiclesModule,

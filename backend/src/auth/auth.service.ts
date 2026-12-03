@@ -6,7 +6,7 @@ import {
   BadRequestException,
   ForbiddenException,
   InternalServerErrorException,
-  Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 
 import { JwtService } from '@nestjs/jwt';
@@ -31,7 +31,7 @@ export class AuthService {
   constructor(
     private prisma: PrismaService,
     private jwtService: JwtService,
-    @Optional() private otpService?: OtpService,
+    private otpService: OtpService,
   ) {}
 
   private get otpRequired() {
@@ -42,7 +42,10 @@ export class AuthService {
     return this.prisma.user.findFirst({ where: { phone: { in: phoneLookupVariants(normalized) } } });
   }
 
-  async sendOtp(dto: SendOtpDto) {
+  async sendOtp(dto: SendOtpDto, ip: string) {
+    if (process.env.PLAY_REVIEW_MODE === 'true') {
+      throw new ServiceUnavailableException('Use the email and password provided for Play review.');
+    }
     const phone = normalizeIndianPhone(dto.phone);
     if (!phone) throw new BadRequestException('Enter a valid 10-digit Indian mobile number');
 
@@ -53,7 +56,8 @@ export class AuthService {
     if (dto.purpose === 'LOGIN' && !existing) {
       throw new NotFoundException('No account found with this mobile number. Please create an account.');
     }
-    return this.otpService.send(phone, dto.purpose || OtpPurpose.LOGIN);
+    const purpose = dto.purpose ?? (existing ? OtpPurpose.LOGIN : OtpPurpose.REGISTER);
+    return this.otpService.send(phone, purpose, ip);
   }
 
   async loginWithOtp(dto: OtpLoginDto) {
@@ -82,9 +86,8 @@ export class AuthService {
     const phone = normalizeIndianPhone(dto.phone);
     if (!phone) throw new BadRequestException('Enter a valid 10-digit Indian mobile number');
 
-    await this.otpService.verify(phone, OtpPurpose.LOGIN, dto.otp);
-
     let user = await this.findUserByPhone(phone);
+    await this.otpService.verify(phone, user ? OtpPurpose.LOGIN : OtpPurpose.REGISTER, dto.otp);
     if (!user) {
       const candidateCode = generateRandomReferralCode();
       const generatedEmail = dto.email && dto.email.trim().length > 0
@@ -163,6 +166,9 @@ export class AuthService {
 
 
   async register(dto: RegisterDto) {
+    if (process.env.PLAY_REVIEW_MODE === 'true') {
+      throw new ServiceUnavailableException('Use the email and password provided for Play review.');
+    }
     const normalizedPhone = dto.phone ? normalizeIndianPhone(dto.phone) : null;
     if (dto.phone && !normalizedPhone) {
       throw new BadRequestException('Enter a valid 10-digit Indian mobile number');

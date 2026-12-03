@@ -9,6 +9,11 @@ describe('AdminService', () => {
   let service: AdminService;
   let prisma: any;
 
+  // Fixtures use fixed November 2026 bookings; pin the clock before them so the specs never expire.
+  let clock: jest.SpyInstance;
+  beforeEach(() => { clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-01T00:00:00.000Z')); });
+  afterEach(() => clock.mockRestore());
+
   beforeEach(async () => {
     const mockPrisma: any = {
       booking: { findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn(), count: jest.fn() },

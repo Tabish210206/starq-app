@@ -375,12 +375,15 @@ model OtpCode {
   phone      String
   purpose    OtpPurpose
   codeHash   String
+  ipHash     String?
   attempts   Int        @default(0)
   expiresAt  DateTime
   consumedAt DateTime?
   createdAt  DateTime   @default(now())
 
   @@index([phone, purpose])
+  @@index([phone, createdAt])
+  @@index([ipHash, createdAt])
   @@index([createdAt(sort: Desc)])
 }
 

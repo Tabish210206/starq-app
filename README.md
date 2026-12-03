@@ -21,13 +21,15 @@ Flutter app (customer, service partner and admin in one app) + NestJS/Prisma bac
 
 Manual:
 ```bash
-cd backend && npm install && npx prisma generate && npx prisma migrate deploy && npm run start:dev
+cd backend && npm ci && npx prisma generate && npm run migrate && npm run start:dev
 # new terminal, phone connected
 adb reverse tcp:3000 tcp:3000
 flutter pub get && flutter run
 ```
-Create an admin: `cd backend && npm run create-admin -- admin@example.com "Password123" "Admin" 9XXXXXXXXX`
+Create a local admin: set `ADMIN_PASSWORD` (16+ characters, max 72 UTF-8 bytes) in your shell, then run `npm run create-admin -- admin@example.com "Admin"` from `backend/`.
 
-See `RUN_ON_PHONE.md` for full steps, live Razorpay and SMS setup.
+For real OTP, set `FAST2SMS_API_KEY` or both `MSG91_AUTH_KEY` and `MSG91_TEMPLATE_ID` in `backend/.env`. With neither configured, only development can use console OTP.
+
+See [RUN_ON_PHONE.md](RUN_ON_PHONE.md) for local USB setup and [DEPLOY.md](docs/DEPLOY.md) for production and Play review.
 
 > Secrets (`.env` files) are git-ignored and must never be committed.

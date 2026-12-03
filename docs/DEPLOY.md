@@ -1,0 +1,90 @@
+# Deploy the STARQ API
+
+[`render.yaml`](../render.yaml) provisions one paid, always-on Node web service rooted at `backend/`, same-region managed PostgreSQL with public DB access disabled, and a persistent private-upload disk. The sample region is Singapore; confirm region and data residency before provisioning. Keep one instance, no sleep or autoscaling. Render terminates HTTPS; set `API_BASE_URL=https://<owner-api-host>/api/v1` in the release client configuration. Do not bundle backend secrets in the app.
+
+## Build, migrate, start
+
+Run from `backend/` on Node 22 (the Blueprint pins the runtime). Supply the environment to all commands using the host's secret manager.
+
+```sh
+npm ci --include=dev
+npx prisma generate
+npm run build
+npm run migrate
+npm start
+```
+
+`npm run migrate` is the pre-deploy step on Render. Run it against the intended database, not a preview/staging URL, before starting the new release. Back up before schema changes. If Prisma reports drift or an incomplete migration, stop and investigate; never use `prisma db push` to repair the live DB. Seed only owner-approved launch catalog, prices, cities and coverage; `npm run prisma:seed` supplies example catalog data for local/staging use.
+
+The readiness URL is `/api/v1/health`: HTTP 200 means the process can query PostgreSQL; HTTP 503 means the DB check failed. The process also requires DB connectivity at boot. Production does not serve `/api/docs`. A persistent disk means a brief outage during update; schedule deployments accordingly.
+
+## Production environment
+
+| Variable | Value / contract |
+|---|---|
+| `NODE_VERSION`, `NODE_ENV` | Node 22 and `production`. `NODE_VERSION` is a Render setting, not read by the app. |
+| `DATABASE_URL` | Managed private PostgreSQL URL, injected by the Blueprint. Use TLS where required by the provider. |
+| `PORT` | Injected by the host (Render defaults to `10000`); without it the API uses `3000`. |
+| `JWT_SECRET` | At least 32 bytes of random secret material encoded as hex or base64. Use the Blueprint-generated value (256 bits) or `openssl rand -hex 32`; no checked-in/default production secret. Rotating it invalidates sessions and unconsumed codes. |
+| `OTP_REQUIRED` | `true`; also the default. |
+| `ALLOW_INSECURE_SOCIAL_LOGIN`, `ALLOW_MOCK_PAYMENTS` | Both `false`. Do not enable these on a public host. |
+| `FAST2SMS_API_KEY` | Set for Fast2SMS OTP; this takes precedence when nonempty. The Blueprint prompts for this by default. |
+| `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID` | To use MSG91 instead, remove the Fast2SMS prompt/key and set both values in the host (use the approved OTP template ID). Required with no Fast2SMS key outside the isolated review environment. |
+| `OTP_TRUST_PROXY_HOPS` | `0`/unset: use the socket address. `1`: trust the nearest proxy to append/replace the real client IP in `X-Forwarded-For`. Use `1` only with exactly one trusted ingress hop and no alternate direct route to the API. The Render setup assumes this topology; verify it at the edge before launch, including a supplied `X-Forwarded-For`. |
+| `SECURE_DOCS_DIR` | Absolute directory on the mounted disk: `/var/data/starq-private` in this Blueprint. Never serve it as static content. |
+| `CORS_ORIGIN` | Optional comma-separated HTTPS origins for browser clients. Leave unset for the native app alone. |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Set owner-managed live merchant keys and webhook signing secret for paid rollout. Use test keys only on isolated review/staging. Deliver `payment.captured`, `payment.failed` and `order.paid` to `/api/v1/payments/webhook`. |
+| `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Optional Firebase service account configuration. Omit all three unless client delivery is wired and tested. Literal `\n` in the private key is supported. |
+| `PARTNER_SCHEDULING_BUFFER_MINUTES`, `REVIEW_REWARD_POINTS` | Optional business overrides. Defaults: 30 minutes, 10 points. |
+| `DISABLE_PHOTO_RETENTION_CLEANUP` | Leave unset/false to run photo cleanup. |
+| `PLAY_REVIEW_MODE` | Leave unset/false for production. See isolated review below. |
+
+OTP codes last five minutes, are single-use and stop after three incorrect attempts. SMS requests are limited to one per phone per 30 seconds, five per phone per rolling hour and twenty per client IP per rolling hour, even when delivery fails. Expired challenge and send-history rows older than 24 hours are pruned during later traffic. Monitor OTP dispatch failures and rate-limit responses separately from readiness; never log OTPs in production.
+
+## Bootstrap a staff operator
+
+From a trusted one-off shell on the migrated deployment, supply `ADMIN_PASSWORD` (unique random password, 16+ characters and at most 72 UTF-8 bytes) from the owner vault. The CLI takes an email, optional display name and optional Indian mobile number; omit the phone if the operator should only use password login.
+
+```sh
+npm run create-admin -- "$OPERATOR_EMAIL" 'STARQ Operator'
+unset ADMIN_PASSWORD
+```
+
+The command creates an admin or repairs/promotes an existing account under that email, preserving any existing roles and setting the supplied password. Sign in using email and confirm `/api/v1/admin/stats` succeeds. Don't use reviewer credentials for real operations.
+
+## Play reviewer access
+
+Admin authorization sees the entire database. **Never seed Play reviewers into the customer database or give a reviewer a production operator account.** Prepare an isolated HTTPS review environment with its own empty migrated database, JWT secret and private disk; never restore real data into it. Set `NODE_ENV=production`, `PLAY_REVIEW_MODE=true`, and keep impersonation and mock payments disabled. In review mode OTP issuance and public registration are off; regular password login verifies individual account passwords. Leave SMS/Firebase credentials unset. Leave Razorpay unset if review uses only the sample history; for a sandbox checkout walkthrough supply only Razorpay test-mode keys and a separate test webhook. Never direct reviewers to a live checkout.
+
+Supply three distinct random passwords (16+ characters and at most 72 UTF-8 bytes) to the one-off shell as `PLAY_REVIEW_CUSTOMER_PASSWORD`, `PLAY_REVIEW_PARTNER_PASSWORD`, `PLAY_REVIEW_ADMIN_PASSWORD`. From `backend/`:
+
+```sh
+npm run migrate
+npm run seed:play-review
+unset PLAY_REVIEW_CUSTOMER_PASSWORD PLAY_REVIEW_PARTNER_PASSWORD PLAY_REVIEW_ADMIN_PASSWORD
+```
+
+The seed refuses databases containing other accounts and reuses the same account and fixture IDs on repeat runs. It creates no phone numbers, identity documents, payment records or real dispatches. Test the exact Play review artifact against that isolated HTTPS endpoint from outside the office/network:
+
+- `customer@review.starq.invalid`: choose email/password on Sign In; open **Bookings** to see the sample completed wash.
+- `partner@review.starq.invalid`: sign in the same way; open job history to inspect the sample assigned partner booking.
+- `admin@review.starq.invalid`: sign in the same way; open **Overview** or **Bookings**. The completed example is synthetic and paid nothing.
+
+In Play Console **App access**, share the working credentials and steps privately, including how the submitted build reaches the review environment. Keep access reusable and location-independent while review is active. If the public artifact is configured for the live endpoint, do not reuse its host/data for admin review after public rollout; agree a safe review routing/artifact flow and verify it with Play before submission. Rotate credentials and replace the synthetic environment when no longer needed. Never copy those accounts into the live DB.
+
+## Local verification
+
+To exercise admin provisioning and OTP controls without real SMS, set `STARQ_TEST_DATABASE_URL` to a disposable local PostgreSQL database. From `backend/`, run `DATABASE_URL="$STARQ_TEST_DATABASE_URL" npm run migrate`, then `npm test -- --runInBand auth config partners`. The integration specs write temporary accounts and OTP challenges; do not point them at a shared or production database.
+
+## Backups and recovery
+
+- Confirm the database plan provides [point-in-time recovery and exports](https://render.com/docs/postgresql-backups), set a retention policy, and take an encrypted pre-deploy export before schema changes. Limit backup access to owner-designated operators.
+- Use Render [encrypted disk snapshots](https://render.com/docs/disks#disk-snapshots) and separate encrypted private-file exports for the required retention period. Coordinate files and DB recovery points: DB records refer to filenames on the disk. Keep uploads, exports and download links private.
+- Rehearse restoring DB and files to an isolated service. Confirm readiness, a staff login and an authorized private file download; verify a non-authorized account is denied. Alert on failed health, disk capacity, OTP send failures and Razorpay webhook/capture errors. Test real OTP and sandbox checkout separately from the readiness probe.
+
+## Owner actions
+
+- Approve region, processor/data residency, billing and retention; provision paid Render service, private Postgres, persistent disk, backups, DNS and HTTPS. Set the app build's exact public API origin.
+- Activate Fast2SMS or MSG91 with an India-capable approved sender/template (including any DLT approval); inject secrets privately and verify real OTP registration and login on target phones after deployment.
+- Approve catalog, prices and service coverage; bootstrap and verify staff admin/partner. Complete Razorpay KYC/auto-capture, add live keys and signed webhook, and validate the charge/refund workflow before paid rollout. Provide Firebase credentials only if delivery is in scope and tested.
+- Arrange a safely isolated review endpoint/artifact, provision and test all three reviewer accounts, and enter credentials and sandbox-safe steps privately in Play Console. Never give Google access to real customer data.

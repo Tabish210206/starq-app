@@ -3,9 +3,6 @@ import { AuthService } from './auth.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { JwtService } from '@nestjs/jwt';
 import { OtpService } from './otp/otp.service';
-import { Fast2SmsOtpProvider } from './otp/providers/fast2sms.provider';
-import { Msg91OtpProvider } from './otp/providers/msg91.provider';
-import { DevMockOtpProvider } from './otp/providers/dev-mock.provider';
 import { PartnersService } from '../partners/partners.service';
 import { AdminService } from '../admin/admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -17,7 +14,6 @@ import { BadRequestException, ForbiddenException, NotFoundException } from '@nes
 
 describe('STARQ Registration & Verification System', () => {
   let authService: AuthService;
-  let otpService: OtpService;
   let partnersService: PartnersService;
   let adminService: AdminService;
   let rolesGuard: RolesGuard;
@@ -75,10 +71,7 @@ describe('STARQ Registration & Verification System', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AuthService,
-        OtpService,
-        Fast2SmsOtpProvider,
-        Msg91OtpProvider,
-        DevMockOtpProvider,
+        { provide: OtpService, useValue: { verify: jest.fn().mockResolvedValue(undefined) } },
         PartnersService,
         AdminService,
         RolesGuard,
@@ -92,34 +85,10 @@ describe('STARQ Registration & Verification System', () => {
     }).compile();
 
     authService = module.get<AuthService>(AuthService);
-    otpService = module.get<OtpService>(OtpService);
     partnersService = module.get<PartnersService>(PartnersService);
     adminService = module.get<AdminService>(AdminService);
     rolesGuard = module.get<RolesGuard>(RolesGuard);
     reflector = module.get<Reflector>(Reflector);
-  });
-
-  describe('1. OTP Architecture (Provider-Independent)', () => {
-    it('sends OTP in test/development using DevMockOtpProvider', async () => {
-      const result = await otpService.sendOtp('9876543210');
-      expect(result.success).toBe(true);
-      expect(result.devOtp).toBe('123456');
-    });
-
-    it('rejects invalid mobile number format', async () => {
-      await expect(otpService.sendOtp('123')).rejects.toThrow(BadRequestException);
-    });
-
-    it('verifies correct OTP code', async () => {
-      await otpService.sendOtp('9876543210');
-      const isValid = await otpService.verifyOtp('9876543210', '123456');
-      expect(isValid).toBe(true);
-    });
-
-    it('rejects incorrect OTP code', async () => {
-      await otpService.sendOtp('9876543210');
-      await expect(otpService.verifyOtp('9876543210', '000000')).rejects.toThrow(BadRequestException);
-    });
   });
 
   describe('2. Shared Account & Customer Registration', () => {
@@ -133,8 +102,6 @@ describe('STARQ Registration & Verification System', () => {
         roles: ['CUSTOMER'],
         referralCode: 'STARQ999',
       };
-      await otpService.sendOtp('9876543210');
-
       mockPrisma.user.findFirst.mockResolvedValue(existingUser);
 
       const result = await authService.verifyOtp({ phone: '9876543210', otp: '123456' });
@@ -144,8 +111,6 @@ describe('STARQ Registration & Verification System', () => {
     });
 
     it('registers new customer via OTP when mobile does not exist', async () => {
-      await otpService.sendOtp('9876543210');
-
       mockPrisma.user.findFirst.mockResolvedValue(null);
       mockPrisma.user.create.mockResolvedValue({
         id: 'u2',

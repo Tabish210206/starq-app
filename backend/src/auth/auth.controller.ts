@@ -1,4 +1,4 @@
-import { Controller, Post, Body, Get, Delete, UseGuards, Request, HttpCode } from '@nestjs/common';
+import { Controller, Post, Body, Get, Delete, UseGuards, Request, HttpCode, Ip } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
@@ -24,8 +24,8 @@ export class AuthController {
 
   @Post('otp/send')
   @HttpCode(200)
-  sendOtp(@Body() dto: SendOtpDto) {
-    return this.authService.sendOtp(dto);
+  sendOtp(@Body() dto: SendOtpDto, @Ip() ip: string) {
+    return this.authService.sendOtp(dto, ip);
   }
 
   @Post('otp/login')

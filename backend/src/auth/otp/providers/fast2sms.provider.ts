@@ -5,7 +5,7 @@ import { IOtpProvider, OtpSendResult } from '../otp.interface';
 export class Fast2SmsOtpProvider implements IOtpProvider {
   readonly name = 'FAST2SMS';
   private readonly logger = new Logger(Fast2SmsOtpProvider.name);
-  private readonly apiKey = process.env.FAST2SMS_API_KEY;
+  private readonly apiKey = process.env.FAST2SMS_API_KEY?.trim();
 
   async sendOtp(phone: string, otp: string): Promise<OtpSendResult> {
     if (!this.apiKey) {
@@ -20,6 +20,8 @@ export class Fast2SmsOtpProvider implements IOtpProvider {
 
       const response = await fetch(url, {
         method: 'POST',
+        signal: AbortSignal.timeout(10_000),
+        redirect: 'error',
         headers: {
           authorization: this.apiKey,
           'Content-Type': 'application/json',
@@ -36,11 +38,11 @@ export class Fast2SmsOtpProvider implements IOtpProvider {
         return { success: true, messageId: data.request_id };
       }
 
-      this.logger.error(`Fast2SMS error: ${JSON.stringify(data)}`);
-      return { success: false, error: data?.message || 'Failed to dispatch SMS' };
-    } catch (err: any) {
-      this.logger.error(`Fast2SMS network failure: ${err?.message || err}`);
-      return { success: false, error: 'SMS gateway unreachable' };
+      this.logger.error(`Fast2SMS rejected OTP delivery (HTTP ${response.status})`);
+      return { success: false };
+    } catch {
+      this.logger.error('Fast2SMS network failure');
+      return { success: false };
     }
   }
 }

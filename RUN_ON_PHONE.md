@@ -7,14 +7,12 @@
 ## 1. Backend (terminal 1)
 ```bash
 cd backend
-npm install
+npm ci
 npx prisma generate
-npx prisma migrate deploy      # adds OTP + Complaint tables
-#   if that errors with a migration-history message, use instead:  npx prisma db push
-npm run create-admin -- admin@starq.in "Admin@123" "STARQ Admin" 9876543210
+npm run migrate
 npm run start:dev              # wait for: STARQ API running on port 3000
 ```
-`backend/.env` is already created (Neon DB + your old **test** Razorpay keys, OTP in console mode).
+Copy `backend/.env.example` to `backend/.env` and configure a local PostgreSQL URL. To create a local admin, use a separate shell in `backend/`, set `ADMIN_PASSWORD` (16+ characters, max 72 UTF-8 bytes) and run `npm run create-admin -- admin@example.com "STARQ Admin"`.
 
 ## 2. App (terminal 2)
 ```bash
@@ -42,9 +40,9 @@ Flow to test: customer books & pays → booking appears in **Admin → Requests*
 5. (When deployed on a public server) Dashboard → Webhooks → `https://<server>/api/v1/payments/webhook`, events `payment.captured`, `payment.failed`, `order.paid`, and put the same secret in `RAZORPAY_WEBHOOK_SECRET`.
 
 ## 5. Real OTP SMS
-Dev mode (`OTP_PROVIDER="console"`) shows the OTP in the app + backend log.
-For real SMS: create a 2Factor.in account → copy API key →
-`OTP_PROVIDER="twofactor"` and `TWOFACTOR_API_KEY="..."` in `backend/.env`. (MSG91 also supported.)
+With no SMS provider configured, development returns a generated OTP in the app response and shows it in the backend console. Production never uses console OTP.
+
+Set `FAST2SMS_API_KEY` in `backend/.env` for Fast2SMS, or leave it unset and set both `MSG91_AUTH_KEY` and `MSG91_TEMPLATE_ID` for MSG91. Use an approved India-capable OTP sender/template. See [DEPLOY.md](docs/DEPLOY.md) for production.
 
 ## 6. Optional
 - Google Maps on tracking screen: add `MAPS_API_KEY=AIza...` to `android/local.properties`.

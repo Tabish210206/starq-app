@@ -1,134 +1,125 @@
 import {
+  BadRequestException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
-  BadRequestException,
-  InternalServerErrorException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
-import * as crypto from 'crypto';
+import { OtpPurpose, Prisma } from '@prisma/client';
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { jwtSecret, smsProvider } from '../../config/runtime-config';
+import { PrismaService } from '../../prisma/prisma.service';
+import { normalizeIndianPhone } from '../phone.util';
 import { IOtpProvider } from './otp.interface';
 import { Fast2SmsOtpProvider } from './providers/fast2sms.provider';
 import { Msg91OtpProvider } from './providers/msg91.provider';
 import { DevMockOtpProvider } from './providers/dev-mock.provider';
 
-interface StoredOtpSession {
-  hashedCode: string;
-  expiresAt: number;
-  attempts: number;
-}
+const HOUR_MS = 60 * 60 * 1000;
+const EXPIRY_SECONDS = 300;
+const RESEND_SECONDS = 30;
+const MAX_PHONE_SENDS = 5;
+const MAX_IP_SENDS = 20;
+const MAX_ATTEMPTS = 3;
 
 @Injectable()
 export class OtpService {
-  private readonly logger = new Logger(OtpService.name);
-  private readonly sessions = new Map<string, StoredOtpSession>();
-  private readonly activeProvider: IOtpProvider;
+  private readonly activeProvider?: IOtpProvider;
+  private readonly secret = jwtSecret(process.env.JWT_SECRET);
+  private pruneAfter = 0;
 
   constructor(
-    private readonly fast2SmsProvider: Fast2SmsOtpProvider,
-    private readonly msg91Provider: Msg91OtpProvider,
-    private readonly devMockProvider: DevMockOtpProvider,
+    fast2Sms: Fast2SmsOtpProvider,
+    msg91: Msg91OtpProvider,
+    devMock: DevMockOtpProvider,
+    private readonly prisma: PrismaService,
   ) {
-    if (process.env.FAST2SMS_API_KEY) {
-      this.activeProvider = this.fast2SmsProvider;
-      this.logger.log('Active OTP Provider: FAST2SMS');
-    } else if (process.env.MSG91_AUTH_KEY) {
-      this.activeProvider = this.msg91Provider;
-      this.logger.log('Active OTP Provider: MSG91');
-    } else if (process.env.NODE_ENV !== 'production') {
-      this.activeProvider = this.devMockProvider;
-      this.logger.log('Active OTP Provider: DEV_MOCK (Development / Test only)');
-    } else {
-      this.activeProvider = {
-        name: 'UNCONFIGURED',
-        sendOtp: async () => ({
-          success: false,
-          error: 'Production SMS provider is not configured.',
-        }),
-      };
-      this.logger.warn('No SMS provider configured in production environment.');
-    }
+    if (process.env.PLAY_REVIEW_MODE === 'true') return;
+    const provider = smsProvider(process.env);
+    this.activeProvider = provider === 'FAST2SMS' ? fast2Sms : provider === 'MSG91' ? msg91
+      : process.env.NODE_ENV !== 'production' ? devMock : undefined;
+    if (this.activeProvider) new Logger(OtpService.name).log(`Active OTP provider: ${this.activeProvider.name}`);
   }
 
-  private normalizePhone(phone: string): string {
-    const cleaned = phone.replace(/\D/g, '').slice(-10);
-    if (cleaned.length !== 10) {
-      throw new BadRequestException('Please provide a valid 10-digit Indian mobile number');
-    }
-    return cleaned;
+  private phone(raw: string): string {
+    const phone = normalizeIndianPhone(raw);
+    if (!phone) throw new BadRequestException('Enter a valid 10-digit Indian mobile number');
+    return phone;
   }
 
-  private hashOtp(otp: string): string {
-    return crypto.createHash('sha256').update(otp).digest('hex');
+  private digest(value: string): Buffer {
+    return createHmac('sha256', this.secret).update(value).digest();
   }
 
-  async sendOtp(phone: string): Promise<{ success: boolean; message: string; devOtp?: string }> {
-    const normalized = this.normalizePhone(phone);
-
-    // Rate-limiting check: if an active non-expired OTP was requested in the last 60 seconds
-    const existing = this.sessions.get(normalized);
-    if (existing && existing.expiresAt - Date.now() > 4 * 60 * 1000) {
-      throw new BadRequestException('Please wait 60 seconds before requesting another OTP');
+  async send(rawPhone: string, purpose: OtpPurpose, ip: string) {
+    const provider = this.activeProvider;
+    if (!provider) throw new ServiceUnavailableException('SMS verification is unavailable');
+    const phone = this.phone(rawPhone);
+    const ipDigest = this.digest(`ip:${ip}`);
+    const ipHash = ipDigest.toString('hex');
+    const now = Date.now();
+    if (now >= this.pruneAfter) {
+      this.pruneAfter = now + HOUR_MS;
+      await this.prisma.otpCode.deleteMany({ where: { createdAt: { lt: new Date(now - 24 * HOUR_MS) } } });
     }
 
-    // Generate 6-digit numeric OTP
-    const isDev = process.env.NODE_ENV !== 'production' && this.activeProvider.name === 'DEV_MOCK';
-    const otp = isDev ? '123456' : Math.floor(100000 + Math.random() * 900000).toString();
+    const { id, code } = await this.prisma.$transaction(async (tx) => {
+      // Reserve quota before calling the SMS service; parallel requests must not race the counts.
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(1, ${this.digest(`phone:${phone}`).readInt32BE()}::int)`;
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(2, ${ipDigest.readInt32BE()}::int)`;
+      const createdAt = new Date();
+      const hourAgo = new Date(createdAt.getTime() - HOUR_MS);
+      const phoneSends = await tx.otpCode.findMany({
+        where: { phone, createdAt: { gt: hourAgo } },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+        take: MAX_PHONE_SENDS,
+      });
+      if (phoneSends.length >= MAX_PHONE_SENDS ||
+          phoneSends[0]?.createdAt.getTime() > createdAt.getTime() - RESEND_SECONDS * 1000 ||
+          await tx.otpCode.count({ where: { ipHash, createdAt: { gt: hourAgo } } }) >= MAX_IP_SENDS) {
+        throw new HttpException('Too many OTP requests. Please try again later.', HttpStatus.TOO_MANY_REQUESTS);
+      }
+      await tx.otpCode.updateMany({ where: { phone, purpose, consumedAt: null }, data: { consumedAt: createdAt } });
+      const code = randomInt(100000, 1000000).toString();
+      const { id } = await tx.otpCode.create({
+        data: { phone, purpose, ipHash, codeHash: this.digest(`otp:${phone}:${purpose}:${code}`).toString('hex'), expiresAt: createdAt, createdAt },
+        select: { id: true },
+      });
+      return { id, code };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
-    const result = await this.activeProvider.sendOtp(normalized, otp);
-    if (!result.success) {
-      throw new InternalServerErrorException(
-        result.error || 'Failed to dispatch verification code via SMS provider',
-      );
-    }
-
-    // Store in-memory with 5-minute expiry
-    this.sessions.set(normalized, {
-      hashedCode: this.hashOtp(otp),
-      expiresAt: Date.now() + 5 * 60 * 1000,
-      attempts: 0,
-    });
-
+    const result = await provider.sendOtp(phone, code);
+    if (!result.success) throw new ServiceUnavailableException('Failed to dispatch SMS verification code');
+    await this.prisma.otpCode.update({ where: { id }, data: { expiresAt: new Date(Date.now() + EXPIRY_SECONDS * 1000) } });
     return {
       success: true,
       message: 'Verification code sent successfully',
-      ...(isDev ? { devOtp: otp } : {}),
+      resendIn: RESEND_SECONDS,
+      expiresIn: EXPIRY_SECONDS,
+      ...(provider.name === 'DEV_MOCK' ? { devOtp: code } : {}),
     };
   }
 
-  async verifyOtp(phone: string, code: string): Promise<boolean> {
-    const normalized = this.normalizePhone(phone);
-    const session = this.sessions.get(normalized);
+  async verify(rawPhone: string, purpose: OtpPurpose, code: string): Promise<void> {
+    if (!this.activeProvider) throw new ServiceUnavailableException('SMS verification is unavailable');
+    const phone = this.phone(rawPhone);
+    const candidate = code.trim();
+    if (!/^\d{6}$/.test(candidate)) throw new BadRequestException('Enter the 6-digit OTP');
 
-    if (!session) {
-      throw new BadRequestException('No verification code requested for this number or code expired');
-    }
+    const now = new Date();
+    const open = { phone, purpose, consumedAt: null, expiresAt: { gt: now }, attempts: { lt: MAX_ATTEMPTS } };
+    const session = await this.prisma.otpCode.findFirst({ where: open, select: { id: true, codeHash: true } });
+    if (!session) throw new BadRequestException('Request a new verification code');
 
-    if (Date.now() > session.expiresAt) {
-      this.sessions.delete(normalized);
-      throw new BadRequestException('Verification code has expired. Please request a new one');
-    }
-
-    if (session.attempts >= 3) {
-      this.sessions.delete(normalized);
-      throw new BadRequestException('Too many incorrect attempts. Please request a new code');
-    }
-
-    session.attempts += 1;
-    const incomingHash = this.hashOtp(code.trim());
-
-    if (incomingHash !== session.hashedCode) {
-      throw new BadRequestException('Incorrect verification code. Please check and try again');
-    }
-
-    // Verified successfully -> clear session
-    this.sessions.delete(normalized);
-    return true;
-  }
-
-  async send(phone: string, purpose?: any) {
-    return this.sendOtp(phone);
-  }
-
-  async verify(phone: string, purpose: any, code: string) {
-    return this.verifyOtp(phone, code);
+    const expected = Buffer.from(session.codeHash, 'hex');
+    const supplied = this.digest(`otp:${phone}:${purpose}:${candidate}`);
+    const matches = expected.length === supplied.length && timingSafeEqual(expected, supplied);
+    const { count } = await this.prisma.otpCode.updateMany({
+      where: { id: session.id, ...open, expiresAt: { gt: new Date() } },
+      data: matches ? { consumedAt: new Date() } : { attempts: { increment: 1 } },
+    });
+    if (!matches || count !== 1) throw new BadRequestException('Incorrect or expired verification code');
   }
 }

@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { OtpService } from './otp.service';
+import { OtpService } from './otp/otp.service';
 
 process.env.OTP_REQUIRED = 'false';
 process.env.ALLOW_INSECURE_SOCIAL_LOGIN = 'true';
