@@ -5,6 +5,7 @@ import { PartnerStatus } from '@prisma/client';
 import { RewardsService } from '../rewards/rewards.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrivateStorageService } from '../storage/private-storage.service';
+import { withoutPaymentMetadata } from '../bookings/booking-payment-view';
 import { ApplyPartnerDto } from './dto/apply-partner.dto';
 
 
@@ -70,7 +71,7 @@ export class PartnersService {
     }
     const note = `Declined by partner${reason && reason.trim() ? `: ${reason.trim().slice(0, 200)}` : ''}`;
     await this.prisma.$transaction([
-      this.prisma.booking.update({ where: { id: booking.id }, data: { status: 'ASSIGNMENT_PENDING', partnerId: null } }),
+      this.prisma.booking.update({ where: { id: booking.id, partnerId: partner.id, status: booking.status }, data: { status: 'ASSIGNMENT_PENDING', partnerId: null } }),
       this.prisma.partner.update({ where: { id: partner.id }, data: { status: 'AVAILABLE' } }),
       this.prisma.bookingStatusHistory.create({ data: { bookingId: booking.id, status: 'ASSIGNMENT_PENDING', notes: note } }),
     ]);
@@ -97,7 +98,10 @@ export class PartnersService {
         items: { include: { serviceVariant: { include: { service: true } } } },
         addons: { include: { serviceAddon: true } },
         user: { select: { fullName: true, phone: true } },
-        history: { select: { notes: true } },
+        history: { where: { OR: [
+          { notes: { startsWith: 'BEFORE_SERVICE_PHOTO:' } },
+          { notes: { startsWith: 'AFTER_SERVICE_PHOTO:' } },
+        ] }, select: { notes: true } },
       },
       orderBy: { scheduledAt: 'asc' },
       take: 100,
@@ -108,7 +112,7 @@ export class PartnersService {
       const beforeCount = (b.history || []).filter((h) => (h.notes || '').startsWith('BEFORE_SERVICE_PHOTO:')).length;
       const afterCount = (b.history || []).filter((h) => (h.notes || '').startsWith('AFTER_SERVICE_PHOTO:')).length;
       return {
-        ...b,
+        ...withoutPaymentMetadata(b),
         orderNumber: num,
         bookingNumber: num,
         beforePhotosCount: beforeCount,
@@ -196,18 +200,23 @@ export class PartnersService {
       }
     }
 
-    const updated = await this.prisma.booking.update({
-      where: { id: bookingId },
-      data: { status },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.booking.update({
+        where: { id: bookingId, partnerId: partner.id, status: booking.status },
+        data: { status },
+      });
+      await tx.bookingStatusHistory.create({ data: { bookingId, status } });
+      if (status === 'SERVICE_COMPLETED') {
+        await tx.partner.update({
+          where: { id: partner.id },
+          data: { status: 'AVAILABLE', totalCompletedJobs: { increment: 1 } },
+        });
+      } else if (status === 'COMPLETED') {
+        await tx.partner.update({ where: { id: partner.id }, data: { status: 'AVAILABLE' } });
+      }
+      return updated;
     });
-    
-    await this.prisma.bookingStatusHistory.create({
-        data: {
-            bookingId: booking.id,
-            status: status
-        }
-    });
-    
+
     // Keep the customer informed at each step.
     const customerMsg: Record<string, [string, string]> = {
       PARTNER_ON_THE_WAY: ['Partner on the way', 'Your STARQ partner has started and is on the way.'],
@@ -219,20 +228,6 @@ export class PartnersService {
       await this.notifications
         .sendNotification(booking.userId, customerMsg[status][0], customerMsg[status][1], status, booking.id)
         .catch(() => undefined);
-    }
-
-    // Free the partner as soon as the wash is done (SERVICE_COMPLETED); previously the partner
-    // stayed BUSY forever because nothing ever moved the booking on to COMPLETED.
-    if (status === 'SERVICE_COMPLETED') {
-      await this.prisma.partner.update({
-        where: { id: partner.id },
-        data: { status: 'AVAILABLE', totalCompletedJobs: { increment: 1 } },
-      });
-    } else if (status === 'COMPLETED' || status === 'CANCELLED') {
-      await this.prisma.partner.update({
-        where: { id: partner.id },
-        data: { status: 'AVAILABLE' },
-      });
     }
 
     if (status === 'SERVICE_COMPLETED' || status === 'COMPLETED') {
@@ -248,7 +243,7 @@ export class PartnersService {
       }
     }
 
-    return updated;
+    return withoutPaymentMetadata(updated);
   }
 
   async updateLocation(userId: string, data: { latitude: number; longitude: number; accuracy?: number; heading?: number; speed?: number }) {

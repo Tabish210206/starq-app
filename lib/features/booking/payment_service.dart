@@ -19,7 +19,6 @@ class PaymentService {
     required String orderId,
     required int amountPaise,
     required String keyId,
-    String name = 'STARQ',
     String description = 'Service Booking',
     String? prefillEmail,
     String? prefillContact,
@@ -30,7 +29,7 @@ class PaymentService {
     final options = <String, Object>{
       'key': keyId,
       'amount': amountPaise,
-      'name': name,
+      'name': 'STARQ',
       'order_id': orderId,
       'description': description,
       'timeout': 180, // in seconds

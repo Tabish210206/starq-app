@@ -3,6 +3,7 @@ import { BookingStatus } from '@prisma/client';
 import { AdminService } from '../admin/admin.service';
 import { AssignmentsService } from '../assignments/assignments.service';
 import { BookingsService } from '../bookings/bookings.service';
+import { PartnersService } from '../partners/partners.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PricingService } from '../pricing/pricing.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -107,7 +108,7 @@ suite('Checkout integrity against migrated PostgreSQL', () => {
   }
 
   async function getBooking(id: string) {
-    return bookings.findOne(id, userId);
+    return prisma.booking.findUniqueOrThrow({ where: { id }, include: { payments: true, history: true } });
   }
 
   it('double tap and re-entry keep one booking and exact paise; keys are scoped and payloads immutable', async () => {
@@ -265,6 +266,83 @@ suite('Checkout integrity against migrated PostgreSQL', () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
+  it('retains a cancellation with an unverified or authorized charge', async () => {
+    const first = await bookings.create(userId, request());
+    await bookings.cancelCustomerBooking(userId, first.bookingId);
+    orderFetch.mockRejectedValueOnce(new Error('provider unavailable'));
+    await expect(payments.retryOrder(userId, first.bookingId))
+      .resolves.toMatchObject({ checkoutState: 'closed', canRebook: false });
+    orderPayments.mockResolvedValueOnce({ items: [entity(first.orderId, 'authorized')] });
+    await expect(payments.retryOrder(userId, first.bookingId))
+      .resolves.toMatchObject({ checkoutState: 'closed', canRebook: false });
+    expect(orderCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('escalates a committed reservation with no provider order and never replaces it', async () => {
+    jest.mocked(razorpay.razorpayClient).mockReturnValue(null);
+    const first = await bookings.create(userId, request());
+    await prisma.booking.update({ where: { id: first.bookingId }, data: { orderCreationStartedAt: new Date() } });
+    jest.mocked(razorpay.razorpayClient).mockReturnValue({
+      orders: { create: orderCreate, fetch: orderFetch, all: orderList, fetchPayments: orderPayments },
+    });
+    await expect(payments.retryOrder(userId, first.bookingId))
+      .resolves.toMatchObject({ checkoutState: 'review', canRebook: false, orderId: null });
+    expect(orderCreate).not.toHaveBeenCalled();
+    expect(await admin.getBookings('payment-review', 500))
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: first.bookingId })]));
+  });
+
+  it.each(['decline', 'start'])('rejects a stale partner %s after paid cancellation', async (action) => {
+    const first = await bookings.create(userId, request());
+    await webhook(first.orderId);
+    const worker = await prisma.user.create({ data: { email: `${randomUUID()}@example.invalid` } });
+    const partner = await prisma.partner.create({ data: { userId: worker.id, status: 'BUSY' } });
+    const assigned = await prisma.booking.update({
+      where: { id: first.bookingId }, data: { partnerId: partner.id, status: 'PARTNER_ASSIGNED' },
+    });
+    const partners = new PartnersService(prisma, {} as RewardsService, { sendNotification: notify } as unknown as NotificationsService);
+    const job = (await partners.getAssignedBookings(worker.id)).find((booking) => booking.id === assigned.id);
+    expect(job).not.toHaveProperty('orderCreationStartedAt');
+    expect(job?.history).toEqual([]);
+    await bookings.cancelCustomerBooking(userId, first.bookingId);
+    jest.spyOn(prisma.booking, 'findFirst').mockResolvedValueOnce(assigned);
+    const transition = action === 'decline'
+      ? partners.rejectBooking(worker.id, assigned.id)
+      : partners.updateBookingStatus(worker.id, assigned.id, 'PARTNER_ON_THE_WAY');
+    await expect(transition).rejects.toMatchObject({ code: 'P2025' });
+    expect((await getBooking(assigned.id)).status).toBe('REFUND_PENDING');
+  });
+
+  it('queues a legacy capture, closes it after a verified refund, and requires a settled order to rebook', async () => {
+    const first = await bookings.create(userId, request());
+    const [created] = (await getBooking(first.bookingId)).payments;
+    const proof = entity(first.orderId);
+    await prisma.payment.update({
+      where: { id: created.id },
+      data: { status: 'captured', providerPaymentId: proof.id },
+    });
+    expect(await admin.getBookings('payment-review', 500))
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: first.bookingId })]));
+    await expect(webhook(first.orderId)).resolves.toMatchObject({ status: 'reconciliation' });
+    await expect(webhook(first.orderId)).resolves.toMatchObject({ status: 'already_processed' });
+    expect((await getBooking(first.bookingId)).status).toBe('PENDING_PAYMENT');
+
+    const id = `rfnd_${randomUUID().replace(/-/g, '')}`;
+    fetchRefund.mockResolvedValueOnce({
+      id, payment_id: proof.id, amount: proof.amount, currency: proof.currency, status: 'processed',
+    });
+    await admin.completeRefund(first.bookingId, created.id, id, otherUserId);
+    expect((await getBooking(first.bookingId)).status).toBe('REFUNDED');
+    await expect(payments.retryOrder(userId, first.bookingId))
+      .resolves.toMatchObject({ checkoutState: 'closed', canRebook: false });
+    orderFetch.mockResolvedValueOnce({
+      id: first.orderId, receipt: first.bookingId, amount: 29995, currency: 'INR', status: 'paid',
+    });
+    orderPayments.mockResolvedValueOnce({ items: [entity(first.orderId, 'refunded')] });
+    await expect(payments.retryOrder(userId, first.bookingId))
+      .resolves.toMatchObject({ checkoutState: 'closed', canRebook: true });
+  });
+
   it('serializes customer cancellation with capture, verifies the real refund record, and exposes the completed status', async () => {
     const first = await bookings.create(userId, request());
     await Promise.all([bookings.cancelCustomerBooking(userId, first.bookingId), webhook(first.orderId)]);
@@ -290,9 +368,15 @@ suite('Checkout integrity against migrated PostgreSQL', () => {
     const finished = await getBooking(first.bookingId);
     expect(finished.status).toBe('REFUNDED');
     expect(finished.payments).toMatchObject([{ status: 'refunded', providerRefundId: refund.id }]);
-    expect(finished.payments[0]).not.toHaveProperty('refundedById');
-    expect((await bookings.findAll(userId)).flatMap((b) => b.payments)).not.toEqual(
-      expect.arrayContaining([expect.objectContaining({ refundedById: expect.anything() })]));
+    const customerList = await bookings.findAll(userId);
+    const customerDetail = await bookings.findOne(first.bookingId, userId);
+    for (const view of [customerList.find((b) => b.id === first.bookingId), customerDetail]) {
+      expect(view).toMatchObject({ status: 'REFUNDED', hasProcessedRefund: true });
+      expect(view).not.toHaveProperty('payments');
+      expect(view).not.toHaveProperty('paymentReviewReason');
+      expect(view).not.toHaveProperty('orderCreationStartedAt');
+    }
+    expect(JSON.stringify(customerDetail.history)).not.toContain(refund.id);
     expect(await prisma.payment.findUnique({ where: { id: payment.id } })).toMatchObject({ refundedById: otherUserId });
     expect(finished.history.filter((h) => h.status === 'REFUNDED')).toHaveLength(1);
   });

@@ -22,6 +22,10 @@ class BookingSummaryScreen extends StatefulWidget {
 
 class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
   bool _isSubmitting = false;
+  bool _isCheckingOrder = false;
+  bool _isCheckoutOpen = false;
+  bool _isVerifying = false;
+  bool get _isBusy => _isSubmitting || _isCheckingOrder || _isCheckoutOpen || _isVerifying;
   String? _bookingId;
   int? _amountPaise;
   // Vehicle added from this screen (when the user had none for this service type).
@@ -118,7 +122,7 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
         : 'Not selected';
 
     return PopScope(
-      canPop: !_isSubmitting,
+      canPop: !_isBusy,
       child: Scaffold(
       backgroundColor: Colors.white,
       body: SafeArea(
@@ -130,7 +134,7 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
               child: Row(
                 children: [
                   IconButton(
-                    onPressed: _isSubmitting ? null : () => context.pop(),
+                    onPressed: _isBusy ? null : () => context.pop(),
                     icon: Icon(Icons.arrow_back_ios_new,
                         size: 18, color: AppColors.textDark),
                   ),
@@ -257,7 +261,7 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                                 Switch.adaptive(
                                   value: _redeemPointsSelected,
                                   activeColor: const Color(0xFF16A34A),
-                                  onChanged: _isSubmitting || _bookingId != null ? null : (val) {
+                                  onChanged: _isBusy || _bookingId != null ? null : (val) {
                                     setState(() {
                                       _redeemPointsSelected = val;
                                     });
@@ -351,7 +355,7 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                     const SizedBox(height: 14),
                     if (_bookingId != null) Center(
                       child: TextButton(
-                        onPressed: _isSubmitting ? null : () => context.go('/bookings'),
+                        onPressed: _isBusy ? null : () => context.go('/bookings'),
                         child: const Text('My Bookings'),
                       ),
                     ),
@@ -374,11 +378,11 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
             Padding(
               padding: const EdgeInsets.all(16),
               child: AppButton(
-                text: _isSubmitting ? 'Processing...' : _bookingId == null
+                text: _isVerifying ? 'Verifying payment...' : _isBusy ? 'Processing...' : _bookingId == null
                     ? 'Continue to Payment' : 'Check payment and continue',
-                isLoading: _isSubmitting,
+                isLoading: _isBusy,
                 onPressed: _continueToPayment = () async {
-                  if (_isSubmitting) return;
+                  if (_isBusy) return;
                   final existingId = _bookingId;
                   if (existingId != null) {
                     await _checkout(
@@ -507,7 +511,7 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
     required String time,
     required int estimatedPaise,
   }) async {
-    setState(() => _isSubmitting = true);
+    if (!_isSubmitting) setState(() => _isCheckingOrder = true);
     final provider = context.read<BookingProvider>();
     final me = context.read<AuthProvider?>()?.currentUser;
     void message(String text) {
@@ -539,15 +543,30 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
           throw const CheckoutException('The server did not provide a payment order.');
         }
         if (orderId.startsWith('order_mock_')) {
+          setState(() {
+            _isSubmitting = false;
+            _isCheckingOrder = false;
+            _isVerifying = true;
+          });
           response = await provider.verifyPayment(orderId, '', '');
         } else {
           if (keyId is! String || keyId.isEmpty) {
             throw const CheckoutException('The server did not provide a Razorpay key.');
           }
+          setState(() {
+            _isSubmitting = false;
+            _isCheckingOrder = false;
+            _isCheckoutOpen = true;
+          });
           final payment = await PaymentService().openCheckout(
             orderId: orderId, amountPaise: paise, keyId: keyId,
             description: serviceTitle, prefillEmail: me?.email, prefillContact: me?.phone,
           );
+          if (!mounted) return;
+          setState(() {
+            _isCheckoutOpen = false;
+            _isVerifying = true;
+          });
           response = await provider.verifyPayment(orderId, payment.id, payment.signature);
         }
         if (!mounted) return;
@@ -579,7 +598,14 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
     } on AppException catch (error) {
       message(error.message);
     } finally {
-      if (mounted) setState(() => _isSubmitting = false);
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+          _isCheckingOrder = false;
+          _isCheckoutOpen = false;
+          _isVerifying = false;
+        });
+      }
     }
   }
 

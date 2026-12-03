@@ -103,36 +103,38 @@ void main() {
   tearDown(() => messenger.setMockMethodCallHandler(native, null));
 
   test('a lost create response replays one stable key and then uses the retry API after restart', () async {
-    final keys = <Object?>[];
+    final payloads = <Map>[];
     final api = CheckoutApi((path, payload) {
       if (path == retryPath) return confirmed;
-      keys.add((payload as Map)['idempotencyKey']);
-      if (keys.length == 1) throw NetworkException();
+      payloads.add(payload as Map);
+      if (payloads.length == 1) throw NetworkException();
       return payable;
     });
     final date = DateTime.utc(2030, 1, 1);
-    Future<Map<String, dynamic>?> submit(BookingProvider provider) => provider.createBooking(
-      'address-1', date, serviceId: 'service-1', vehicleId: 'vehicle-1', accountId: 'customer-1',
+    Future<Map<String, dynamic>?> submit(BookingProvider provider, int points) => provider.createBooking(
+      'address-1', date, serviceId: 'service-1', vehicleId: 'vehicle-1', accountId: 'customer-1', pointsToRedeem: points,
     );
     final first = BookingProvider(api);
-    expect(await submit(first), isNull);
+    expect(await submit(first, 10), isNull);
     first.dispose();
     final relaunched = BookingProvider(api);
-    expect(await submit(relaunched), containsPair('orderId', 'order_test'));
+    expect(await submit(relaunched, 0), containsPair('orderId', 'order_test'));
     relaunched.dispose();
     final reentered = BookingProvider(api);
     addTearDown(reentered.dispose);
-    expect(await submit(reentered), containsPair('checkoutState', 'confirmed'));
-    expect(keys[0], isA<String>());
-    expect(keys[1], keys[0]);
+    expect(await submit(reentered, 5), containsPair('checkoutState', 'confirmed'));
+    expect(payloads.first['idempotencyKey'], isA<String>());
+    expect(payloads.first['pointsToRedeem'], 10);
+    expect(payloads.last, payloads.first);
     expect(api.requests, ['/bookings', '/bookings', retryPath]);
   });
 
-  test('a closed saved checkout is rebooked with a fresh key while a review hold keeps resuming', () async {
+  test('a closed saved checkout requires explicit clearance to rebook', () async {
     final keys = <Object?>[];
     var retryState = 'review';
+    var canRebook = false;
     final api = CheckoutApi((path, payload) {
-      if (path == retryPath) return {'bookingId': bookingId, 'amountPaise': 29995, 'checkoutState': retryState};
+      if (path == retryPath) return {'bookingId': bookingId, 'amountPaise': 29995, 'checkoutState': retryState, 'canRebook': canRebook};
       final rebooked = {...payable, 'bookingId': 'booking-new'};
       if (path == '/payments/retry/booking-new') return rebooked;
       keys.add((payload as Map)['idempotencyKey']);
@@ -147,11 +149,13 @@ void main() {
     expect(await submit(), containsPair('bookingId', bookingId));
     expect(await submit(), containsPair('checkoutState', 'review'));
     retryState = 'closed';
+    expect(await submit(), containsPair('bookingId', bookingId));
+    canRebook = true;
     expect(await submit(), containsPair('bookingId', 'booking-new'));
     expect(await submit(), containsPair('bookingId', 'booking-new'));
     expect(keys, hasLength(2));
     expect(keys[1], isNot(keys[0]));
-    expect(api.requests, ['/bookings', retryPath, retryPath, '/bookings', '/payments/retry/booking-new']);
+    expect(api.requests, ['/bookings', retryPath, retryPath, retryPath, '/bookings', '/payments/retry/booking-new']);
   });
 
   testWidgets('double tap opens once, sends exact paise, and stays busy until server verification', (tester) async {

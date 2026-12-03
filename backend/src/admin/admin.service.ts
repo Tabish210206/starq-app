@@ -6,10 +6,11 @@ import { UpdateComplaintDto } from '../complaints/complaints.dto';
 import { CreatePartnerDto, UpdatePartnerAdminDto } from './admin.dto';
 import { normalizeIndianPhone, phoneLookupVariants } from '../auth/phone.util';
 import { generateRandomReferralCode } from '../rewards/referral-code.util';
-import { ApplicationStatus } from '@prisma/client';
+import { ApplicationStatus, BookingStatus } from '@prisma/client';
 import { PrivateStorageService } from '../storage/private-storage.service';
 import * as bcrypt from 'bcryptjs';
 import { calculatePriority } from '../common/time.util';
+import { unpaidStatuses } from '../bookings/booking-payment-view';
 import { lockBooking } from '../bookings/booking-lock';
 import { razorpayClient } from '../payments/razorpay.config';
 
@@ -219,6 +220,7 @@ export class AdminService {
     else if (status === 'cancelled') where = { status: { in: ['CANCELLED', 'REFUND_PENDING', 'REFUNDED'] } };
     else if (status === 'payment-review') where = { OR: [
       { status: 'REFUND_PENDING' },
+      { status: { in: unpaidStatuses }, payments: { some: { status: 'captured' } } },
       { paymentReviewReason: { not: null } },
       { orderCreationStartedAt: { lte: new Date(Date.now() - 120_000) }, payments: { none: {} } },
       { payments: { some: { status: 'captured', reconciliationReason: { not: null } } } },
@@ -717,8 +719,8 @@ export class AdminService {
     const payment = await this.prisma.payment.findFirst({ where: { id: paymentId, bookingId }, include: { booking: true } });
     if (!payment) throw new NotFoundException('Booking payment not found');
     if (payment.providerRefundId === refundId) return this.getBookingDetails(bookingId);
-    const refundEligible = (p: { status: string; reconciliationReason: string | null }, status: string) =>
-      p.status === 'captured' && (status === 'REFUND_PENDING' || !!p.reconciliationReason);
+    const refundEligible = (p: { status: string; reconciliationReason: string | null }, status: BookingStatus) =>
+      p.status === 'captured' && (status === 'REFUND_PENDING' || unpaidStatuses.includes(status) || !!p.reconciliationReason);
     if (!refundEligible(payment, payment.booking.status) || !payment.providerPaymentId) {
       throw new ConflictException('This payment is not awaiting a refund');
     }
@@ -751,9 +753,9 @@ export class AdminService {
         data: { status: 'refunded', providerRefundId: refundId, refundedAt: new Date(), refundedById: adminId },
       });
       const fullyRefunded = !booking.payments.some((p) => p.id !== paymentId && p.status === 'captured');
-      const status = fullyRefunded && ['REFUND_PENDING', 'CANCELLED'].includes(booking.status) ? 'REFUNDED' : booking.status;
+      const status = fullyRefunded && (unpaidStatuses.includes(booking.status) || ['REFUND_PENDING', 'CANCELLED'].includes(booking.status)) ? 'REFUNDED' : booking.status;
       if (status !== booking.status) await tx.booking.update({ where: { id: bookingId }, data: { status } });
-      await tx.bookingStatusHistory.create({ data: { bookingId, status, notes: `Razorpay refund ${refundId} recorded` } });
+      await tx.bookingStatusHistory.create({ data: { bookingId, status, notes: 'Refund processed' } });
       return true;
     });
 

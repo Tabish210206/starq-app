@@ -10,8 +10,8 @@ import * as crypto from 'crypto';
 import { mockPaymentsAllowed, razorpayClient, razorpayKeys } from './razorpay.config';
 import { isPastScheduledTime } from '../common/time.util';
 import { lockBooking } from '../bookings/booking-lock';
+import { unpaidStatuses, paymentUnderReview } from '../bookings/booking-payment-view';
 
-const unpaidStatuses: BookingStatus[] = ['PENDING_PAYMENT', 'PAYMENT_FAILED', 'PAYMENT_PROCESSING'];
 const nonServiceStatuses: BookingStatus[] = ['DRAFT', 'CANCELLED', 'REFUND_PENDING', 'REFUNDED'];
 const uncertainOrder = 'Razorpay order creation requires reconciliation by booking receipt';
 
@@ -44,7 +44,7 @@ function providerOrder(value: unknown): ProviderOrder | undefined {
 
 function rejectedByProvider(error: unknown) {
   const { statusCode } = record(error);
-  return typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500 && statusCode !== 408;
+  return statusCode === 400 && record(record(error).error).code === 'BAD_REQUEST_ERROR';
 }
 
 function canPay(booking: Booking) {
@@ -100,7 +100,21 @@ export class PaymentsService {
       const booking = await tx.booking.findUniqueOrThrow({
         where: { id: bookingId }, include: { payments: true },
       });
-      if (booking.payments.some((p) => p.providerPaymentId === proof.id)) return { status: 'already_processed' as const, booking };
+      const replay = booking.payments.find((p) => p.providerPaymentId === proof.id);
+      if (replay) {
+        if (replay.providerOrderId === proof.orderId && replay.status === 'captured' &&
+            !replay.reconciliationReason && unpaidStatuses.includes(booking.status)) {
+          await tx.payment.update({
+            where: { id: replay.id },
+            data: {
+              capturedAmountPaise: proof.amount, currency: proof.currency,
+              reconciliationReason: 'Capture recorded without booking confirmation',
+            },
+          });
+          return { status: 'reconciliation' as const, booking };
+        }
+        return { status: 'already_processed' as const, booking };
+      }
       let payment = orderPayment(booking, proof.orderId);
       if (!payment && recoveredOrder) {
         const amountPaise = Math.round(booking.totalAmount * 100);
@@ -152,7 +166,7 @@ export class PaymentsService {
         data: { status: 'CONFIRMED', ...(booking.paymentReviewReason === uncertainOrder && { paymentReviewReason: null }) },
       });
       await tx.bookingStatusHistory.create({
-        data: { bookingId: booking.id, status: 'CONFIRMED', notes: `Payment ${proof.id}` },
+        data: { bookingId: booking.id, status: 'CONFIRMED', notes: 'Payment confirmed' },
       });
       return { status: 'success' as const, booking };
     });
@@ -276,21 +290,25 @@ export class PaymentsService {
     return booking;
   }
 
-  private async checkoutSnapshot(userId: string, bookingId: string, payableOrderId?: string) {
+  private async checkoutSnapshot(userId: string, bookingId: string, payableOrderId?: string, settledOrderId?: string) {
     const booking = await this.ownedBooking(userId, bookingId);
     const payment = payableOrderId ? orderPayment(booking, payableOrderId) : undefined;
-    const checkoutState: CheckoutState = booking.paymentReviewReason ||
-      booking.payments.some((p) => p.status === 'captured' && p.reconciliationReason) ? 'review'
-      : unpaidStatuses.includes(booking.status) && booking.payments.some((p) => p.status === 'captured') ? 'review'
+    const checkoutState: CheckoutState = paymentUnderReview(booking) ? 'review'
       : nonServiceStatuses.includes(booking.status) ? 'closed'
       : !unpaidStatuses.includes(booking.status) ? 'confirmed'
       : !canPay(booking) ? 'closed'
       : payment && ['created', 'failed', 'signature_failed'].includes(payment.status) ? 'payable'
       : 'pending';
+    const canRebook = checkoutState === 'closed' && (
+      (settledOrderId !== undefined && booking.payments.length > 0 &&
+        booking.payments.every((p) => p.providerOrderId === settledOrderId && p.status === 'refunded')) ||
+      (!booking.orderCreationStartedAt && !booking.payments.length &&
+        !!await this.prisma.checkoutAttempt.findUnique({ where: { bookingId }, select: { bookingId: true } }))
+    );
     const amountPaise = payment?.amountPaise ?? Math.round(booking.totalAmount * 100);
     return {
       booking: { id: booking.id, status: booking.status, scheduledAt: booking.scheduledAt, totalAmount: booking.totalAmount },
-      bookingId: booking.id, checkoutState, amountPaise,
+      bookingId: booking.id, checkoutState, amountPaise, canRebook,
       orderId: checkoutState === 'payable' ? payableOrderId : null,
       razorpayKeyId: this.getPublicConfig().keyId,
     };
@@ -405,7 +423,12 @@ export class PaymentsService {
         mayPay = false;
       }
     }
-    return this.checkoutSnapshot(userId, bookingId, mayPay ? recovered.id : undefined);
+    const settledOrderId = recovered.status === 'paid' && items.length > 0 &&
+      items.every((item) => {
+        const proof = providerPayment(item);
+        return proof?.orderId === recovered.id && proof.status === 'refunded';
+      }) ? recovered.id : undefined;
+    return this.checkoutSnapshot(userId, bookingId, mayPay ? recovered.id : undefined, settledOrderId);
   }
 
   private releaseOrderReservation(bookingId: string) {
@@ -425,7 +448,7 @@ export class PaymentsService {
     return this.prisma.$transaction(async (tx) => {
       await lockBooking(tx, bookingId);
       await tx.booking.updateMany({
-        where: { id: bookingId, paymentReviewReason: null, payments: { none: {} } },
+        where: { id: bookingId, paymentReviewReason: null, orderCreationStartedAt: { not: null }, payments: { none: {} } },
         data: { paymentReviewReason: uncertainOrder },
       });
     });

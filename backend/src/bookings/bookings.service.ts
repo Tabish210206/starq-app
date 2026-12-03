@@ -10,11 +10,20 @@ import { parseScheduledAt, isPastScheduledTime } from '../common/time.util';
 import { RewardsService } from '../rewards/rewards.service';
 import { lockBooking } from './booking-lock';
 
-const customerPaymentFields = {
-  id: true, bookingId: true, amount: true, amountPaise: true, currency: true, status: true, provider: true,
-  providerOrderId: true, providerPaymentId: true, transactionId: true, capturedAmountPaise: true,
-  reconciliationReason: true, providerRefundId: true, refundedAt: true, createdAt: true, updatedAt: true,
-} satisfies Prisma.PaymentSelect;
+import { paymentUnderReview, withoutPaymentMetadata } from './booking-payment-view';
+
+const customerPaymentFields = { status: true, reconciliationReason: true } satisfies Prisma.PaymentSelect;
+
+function customerBooking<T extends Parameters<typeof paymentUnderReview>[0] & {
+  orderCreationStartedAt: Date | null;
+}>(booking: T) {
+  const { payments, ...view } = withoutPaymentMetadata(booking);
+  return {
+    ...view,
+    paymentUnderReview: paymentUnderReview(booking),
+    hasProcessedRefund: payments.some((payment) => payment.status === 'refunded'),
+  };
+}
 
 @Injectable()
 export class BookingsService {
@@ -35,12 +44,8 @@ export class BookingsService {
     const requestedVehicleId = createBookingDto.vehicleId?.trim();
     const pointsToRedeem = createBookingDto.pointsToRedeem ?? 0;
 
-    const address = addressId ? await this.prisma.address.findFirst({ where: { id: addressId, userId } }) : null;
-    if (addressId && !address) throw new BadRequestException('Selected address not found or does not belong to you');
-    if (address?.line2?.startsWith('[ARCHIVED]')) throw new BadRequestException('Selected address has been archived');
-
     let inlineAddress: Prisma.AddressUncheckedCreateInput;
-    if (!address) {
+    if (!addressId) {
       const input = createBookingDto.addressData;
       if (!input) throw new BadRequestException('A valid addressId or addressData is required to create a booking');
       const { line1, city, line2, state, zipCode, latitude, longitude } = input;
@@ -52,13 +57,6 @@ export class BookingsService {
         line2: line2?.trim() || 'Service Location', state: state?.trim() || 'Uttar Pradesh',
         zipCode: zipCode?.trim() || '', latitude: latitude ?? 28.6280, longitude: longitude ?? 77.3649,
       };
-    }
-
-    let vehicle = requestedVehicleId ? await this.prisma.vehicle.findFirst({
-      where: { id: requestedVehicleId, userId }, include: { vehicleType: true },
-    }) : null;
-    if (requestedVehicleId && !vehicle) {
-      throw new BadRequestException('Selected vehicle was not found or does not belong to user');
     }
 
     let cleanDate: Date;
@@ -84,6 +82,17 @@ export class BookingsService {
     if (key) {
       const existing = await this.prisma.checkoutAttempt.findUnique({ where: attemptWhere });
       if (existing) return resume(existing);
+    }
+
+    const address = addressId ? await this.prisma.address.findFirst({ where: { id: addressId, userId } }) : null;
+    if (addressId && !address) throw new BadRequestException('Selected address not found or does not belong to you');
+    if (address?.line2?.startsWith('[ARCHIVED]')) throw new BadRequestException('Selected address has been archived');
+
+    let vehicle = requestedVehicleId ? await this.prisma.vehicle.findFirst({
+      where: { id: requestedVehicleId, userId }, include: { vehicleType: true },
+    }) : null;
+    if (requestedVehicleId && !vehicle) {
+      throw new BadRequestException('Selected vehicle was not found or does not belong to user');
     }
 
     if (isPastScheduledTime(cleanDate)) {
@@ -174,8 +183,8 @@ export class BookingsService {
     return resume(attempt);
   }
 
-  findAll(userId: string) {
-    return this.prisma.booking.findMany({
+  async findAll(userId: string) {
+    const bookings = await this.prisma.booking.findMany({
       where: { userId },
       include: {
         vehicle: true,
@@ -187,6 +196,7 @@ export class BookingsService {
       },
       orderBy: { createdAt: 'desc' }
     });
+    return bookings.map(customerBooking);
   }
 
   async findOne(id: string, userId?: string) {
@@ -207,7 +217,15 @@ export class BookingsService {
     });
 
     if (!booking) throw new NotFoundException('Booking not found');
-    return booking;
+    const { history, ...view } = customerBooking(booking);
+    return {
+      ...view,
+      history: history.map((event) => ({
+        ...event,
+        notes: (event.status === 'CONFIRMED' && event.notes?.startsWith('Payment ')) || event.notes?.startsWith('Razorpay refund ')
+          ? null : event.notes,
+      })),
+    };
   }
 
   async getPartnerLocation(bookingId: string, userId: string) {

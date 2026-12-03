@@ -243,8 +243,6 @@ class Booking {
         ? DateTime.tryParse(createdAtStr.toString()) ?? DateTime.now()
         : DateTime.now();
 
-    final payments = json['payments'];
-    final paymentRows = payments is List ? payments.whereType<Map>() : const <Map>[];
     return Booking(
       id: id,
       bookingNumber: bookingNumber,
@@ -265,9 +263,8 @@ class Booking {
           ? BookingPartner.fromJson(Map<String, dynamic>.from(json['partner'] as Map))
           : null,
       createdAt: createdAt,
-      paymentUnderReview: json['paymentReviewReason'] != null ||
-          paymentRows.any((p) => p['status'] == 'captured' && p['reconciliationReason'] != null),
-      hasProcessedRefund: paymentRows.any((p) => p['status'] == 'refunded'),
+      paymentUnderReview: json['paymentUnderReview'] == true,
+      hasProcessedRefund: json['hasProcessedRefund'] == true,
     );
   }
 

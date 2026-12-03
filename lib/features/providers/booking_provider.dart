@@ -422,29 +422,49 @@ class BookingProvider extends ChangeNotifier {
       }
 
       final prefs = accountId == null ? null : await SharedPreferences.getInstance();
-      final cacheKey = 'checkout:$accountId:${jsonEncode(payload)}';
+      final cacheKey = 'active-checkout:$accountId';
+      final previousPrefix = 'checkout:$accountId:';
+      final submittedPayload = jsonEncode(payload);
       var saved = prefs?.getStringList(cacheKey);
-      if (saved != null && saved.length == 2) {
-        final resumed = await retryCheckout(saved[1]);
-        if (resumed['checkoutState'] != 'closed') return resumed;
-        if (!await prefs!.remove(cacheKey)) {
-          throw const FormatException('Could not save your checkout. Please try again.');
+      var replacing = false;
+      if (prefs != null && saved == null) {
+        final previousKeys = prefs.getKeys().where((key) => key.startsWith(previousPrefix)).toList();
+        if (previousKeys.length > 1) {
+          throw const FormatException('Check your saved bookings or contact support before paying again.');
         }
+        if (previousKeys.isNotEmpty) {
+          final previousKey = previousKeys.single;
+          final previous = prefs.getStringList(previousKey)!;
+          saved = [previous.first, previousKey.substring(previousPrefix.length), ...previous.skip(1)];
+          if (!await prefs.setStringList(cacheKey, saved)) {
+            throw const FormatException('Could not save your checkout. Please try again.');
+          }
+        }
+      }
+      if (saved != null && saved.length == 3) {
+        final resumed = await retryCheckout(saved[2]);
+        final canReplace = resumed['checkoutState'] == 'closed' && resumed['canRebook'] == true ||
+            resumed['checkoutState'] == 'confirmed' &&
+                (jsonDecode(saved[1]) as Map)['scheduledAt'] != payload['scheduledAt'];
+        if (!canReplace) return resumed;
         saved = null;
+        replacing = true;
       }
       final random = Random.secure();
-      final key = idempotencyKey?.trim() ?? saved?.firstOrNull ??
+      final key = saved?.first ?? (replacing ? null : idempotencyKey?.trim()) ??
           base64UrlEncode(List<int>.generate(18, (_) => random.nextInt(256)));
-      payload['idempotencyKey'] = key;
-      if (prefs != null && saved == null && !await prefs.setStringList(cacheKey, [key])) {
+      final originalPayload = saved?[1] ?? submittedPayload;
+      final request = jsonDecode(originalPayload) as Map<String, dynamic>;
+      request['idempotencyKey'] = key;
+      if (prefs != null && saved == null && !await prefs.setStringList(cacheKey, [key, originalPayload])) {
         throw const FormatException('Could not save your checkout. Please try again.');
       }
 
-      final response = await _apiClient.post('/bookings', data: payload);
+      final response = await _apiClient.post('/bookings', data: request);
       final result = response.data as Map<String, dynamic>;
       final bookingId = result['bookingId'];
       if (prefs != null && bookingId is String && bookingId.isNotEmpty) {
-        await prefs.setStringList(cacheKey, [key, bookingId]);
+        await prefs.setStringList(cacheKey, [key, originalPayload, bookingId]);
       }
       return result;
     } catch (e) {

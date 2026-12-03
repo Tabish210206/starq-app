@@ -90,6 +90,34 @@ describe('PaymentsService', () => {
     expect(service.verifySignature('body', 'invalid_sig')).toBe(false);
   });
 
+  it('keeps a cancelled booking ineligible to rebook when the known order cannot be verified', async () => {
+    const booking = {
+      id: 'b1', userId: 'u1', status: 'CANCELLED', scheduledAt: new Date(Date.now() + 3_600_000),
+      orderCreationStartedAt: new Date(), paymentReviewReason: null, totalAmount: 299.95,
+      payments: [{ providerOrderId: 'order_1', status: 'created' }],
+    };
+    const findFirst = jest.mocked(prisma.booking.findFirst);
+    findFirst.mockResolvedValue(booking as unknown as Awaited<ReturnType<typeof prisma.booking.findFirst>>);
+    const create = jest.fn();
+    const all = jest.fn().mockRejectedValue(new Error('provider unavailable'));
+    const provider = jest.spyOn(razorpay, 'razorpayClient').mockReturnValue({ orders: { all, create } });
+    const mockMode = jest.spyOn(razorpay, 'mockPaymentsAllowed').mockReturnValue(false);
+    Object.assign(prisma, {
+      $transaction: async (action: (tx: PrismaService) => Promise<unknown>) => action(prisma),
+      $queryRaw: jest.fn(),
+      checkoutAttempt: { findUnique: jest.fn().mockResolvedValue(null) },
+    });
+    try {
+      await expect(service.retryOrder('u1', 'b1'))
+        .resolves.toMatchObject({ checkoutState: 'closed', canRebook: false, orderId: null });
+      expect(all).toHaveBeenCalledWith({ receipt: 'b1', count: 2 });
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      provider.mockRestore();
+      mockMode.mockRestore();
+    }
+  });
+
   it('does not confirm when the provider capture times out despite a valid checkout signature', async () => {
     process.env.RAZORPAY_KEY_ID = 'rzp_test_fixture';
     process.env.RAZORPAY_KEY_SECRET = 'test_secret';
