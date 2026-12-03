@@ -268,6 +268,7 @@ void main() {
             theme: ThemeData(useMaterial3: false, splashFactory: NoSplash.splashFactory),
             home: BookingSummaryScreen(
               data: {
+                'date': DateTime.now().add(const Duration(days: 1)),
                 'addressId': 'addr_valid_123',
                 // serviceId intentionally omitted/empty
                 'serviceTitle': 'Unknown Wash',
@@ -295,8 +296,9 @@ void main() {
     testWidgets('BookingSummaryScreen submits with verified serviceId and addressId', (tester) async {
       final mockApi = MockServiceApiClient();
       mockApi.mockPostResponse = {
-        'booking': {'id': 'b_service_test_1'},
-        'orderId': 'order_service_test_1',
+        'bookingId': 'b_service_test_1',
+        'checkoutState': 'pending',
+        'amountPaise': 29900,
       };
       final bookingProvider = BookingProvider(mockApi);
 
@@ -310,6 +312,7 @@ void main() {
             theme: ThemeData(useMaterial3: false, splashFactory: NoSplash.splashFactory),
             home: BookingSummaryScreen(
               data: {
+                'date': DateTime.now().add(const Duration(days: 1)),
                 'addressId': 'addr_valid_123',
                 'serviceId': '9eaa3c73-830c-402f-afae-106488ec19c6',
                 'serviceTitle': 'Basic Wash',
@@ -449,6 +452,7 @@ void main() {
             theme: ThemeData(useMaterial3: false, splashFactory: NoSplash.splashFactory),
             home: BookingSummaryScreen(
               data: {
+                'date': DateTime.now().add(const Duration(days: 1)),
                 'addressId': 'addr_valid_123',
                 'serviceId': '9eaa3c73-830c-402f-afae-106488ec19c6',
                 'serviceTitle': 'Exterior Wash',
@@ -467,7 +471,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(SnackBar), findsOneWidget);
-      expect(find.textContaining('Failed to create booking'), findsOneWidget);
+      expect(find.textContaining('did not provide a valid payment amount'), findsOneWidget);
     });
 
     testWidgets('InteriorWashScreen aligns title to Interior Cleaning', (tester) async {

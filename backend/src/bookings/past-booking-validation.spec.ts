@@ -4,6 +4,7 @@ import { BookingsService } from './bookings.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { PricingService } from '../pricing/pricing.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { PaymentsService } from '../payments/payments.service';
 import { parseScheduledAt, isPastScheduledTime } from '../common/time.util';
 
 describe('Past Booking Validation (BookingsService)', () => {
@@ -37,6 +38,7 @@ describe('Past Booking Validation (BookingsService)', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         BookingsService,
+        { provide: PaymentsService, useValue: {} },
         { provide: PrismaService, useValue: prisma },
         { provide: PricingService, useValue: pricingService },
         { provide: NotificationsService, useValue: { emitAdminAlert: jest.fn() } },

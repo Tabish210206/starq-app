@@ -33,6 +33,7 @@ class MockAddressApiClient implements ApiClient {
   final List<Map<String, dynamic>?> postedData = [];
   dynamic mockGetResponse = [];
   Map<String, dynamic> mockPostResponse = {};
+  Map<String, dynamic>? mockVerifyResponse;
 
   @override
   Future<Response<T>> get<T>(
@@ -65,7 +66,7 @@ class MockAddressApiClient implements ApiClient {
     postedData.add(lastPostedData);
     return Response<T>(
       requestOptions: RequestOptions(path: path),
-      data: mockPostResponse as T,
+      data: (path == '/payments/verify' ? mockVerifyResponse ?? mockPostResponse : mockPostResponse) as T,
       statusCode: 201,
     );
   }
@@ -396,9 +397,19 @@ void main() {
 
     testWidgets('BookingSummaryScreen submits with verified addressId when provided', (tester) async {
       mockApi.mockPostResponse = {
-        'id': 'booking-verified-1',
+        'bookingId': 'booking-verified-1',
         'orderId': 'order_mock_verified',
-        'totalAmount': 279.0,
+        'checkoutState': 'payable',
+        'amountPaise': 27900,
+        'basePrice': 279.0,
+        'subtotal': 279.0,
+        'total': 279.0,
+      };
+      mockApi.mockVerifyResponse = {
+        'success': true,
+        'checkoutState': 'confirmed',
+        'bookingId': 'booking-verified-1',
+        'amountPaise': 27900,
       };
 
       final router = GoRouter(
@@ -406,12 +417,13 @@ void main() {
         routes: [
           GoRoute(
             path: '/booking-summary',
-            builder: (context, state) => const BookingSummaryScreen(
+            builder: (context, state) => BookingSummaryScreen(
               data: {
+                'date': DateTime.now().add(const Duration(days: 1)),
                 'addressId': 'verified-addr-99',
                 'serviceId': 'service-valid-1',
                 'serviceTitle': 'Exterior Wash',
-                'servicePrice': '₹249',
+                'servicePrice': '₹279',
                 'vehicleLabel': 'Honda City',
                 'vehiclePlate': 'DL 01 AB 1234',
               },

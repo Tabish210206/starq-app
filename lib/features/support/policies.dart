@@ -64,11 +64,11 @@ const List<Policy> starqPolicies = [
         'Once the service has started, the booking cannot be cancelled in the app.',
       ]),
       PolicySection('2. Refund processing', [
-        'Eligible cancellations for paid bookings are marked "Refund pending" and submitted for administrative review.',
-        'Approved refunds go back to your original payment method via Razorpay, usually within 5–7 business days.',
+        'Paid bookings cancelled within the allowed window show "Refund Pending". STARQ staff manually process captured payments in Razorpay.',
+        'My Bookings shows "Refunded" after Razorpay processes the refund to your original payment method. Your bank may take longer to show the credit.',
       ]),
       PolicySection('3. Failed payments', [
-        'If money is debited but the booking shows as failed, Razorpay automatically reverses it within 3–5 business days.',
+        'If you were debited but the booking is not confirmed, check the payment from My Bookings before retrying. Contact Help & Support if the debit remains unresolved.',
       ]),
       PolicySection('4. Rescheduling', [
         'To change your time slot, cancel the booking (if more than 90 minutes remain) and create a new one, or contact support.',
@@ -138,8 +138,8 @@ class FaqItem {
 const List<FaqItem> starqFaqs = [
   FaqItem('How long does a wash take?', 'Most services take 30–90 minutes depending on the package and vehicle size.'),
   FaqItem('Do I need to provide water or electricity?', 'No. Our partners carry their own water and equipment for doorstep washes.'),
-  FaqItem('When is my booking confirmed?', 'As soon as your payment succeeds. You will see "Confirmed" and get a notification.'),
-  FaqItem('Money got debited but booking failed. What now?', 'Razorpay automatically reverses failed payments within 3–5 business days. If it doesn\'t, raise a complaint with category "Payment".'),
+  FaqItem('When is my booking confirmed?', 'Once STARQ verifies that Razorpay captured your payment. Check My Bookings for the current status.'),
+  FaqItem('Money got debited but booking failed. What now?', 'Check the payment from My Bookings before retrying. If it is unresolved, raise a complaint with category "Payment".'),
   FaqItem('Can I track my service partner?', 'Yes. Once a partner is assigned and on the way, open the booking and tap "Track partner".'),
   FaqItem('How do I cancel?', 'You can cancel your booking as long as more than 90 minutes remain before your scheduled service start time. Within 90 minutes, cancellation is strictly blocked.'),
 ];

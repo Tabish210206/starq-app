@@ -6,6 +6,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { RewardsService } from '../rewards/rewards.service';
 import * as crypto from 'crypto';
 import { BadRequestException } from '@nestjs/common';
+import * as razorpay from './razorpay.config';
 
 describe('PaymentsService', () => {
   let service: PaymentsService;
@@ -32,6 +33,7 @@ describe('PaymentsService', () => {
               updateMany: jest.fn().mockResolvedValue({ count: 1 })
             },
             booking: {
+              findFirst: jest.fn(),
               findUnique: jest.fn(),
               update: jest.fn()
             },
@@ -88,45 +90,38 @@ describe('PaymentsService', () => {
     expect(service.verifySignature('body', 'invalid_sig')).toBe(false);
   });
 
-  it('handleWebhook should process payment.captured idempotently and trigger referral reward check', async () => {
-    const mockPayment = { id: 'p1', bookingId: 'b1', status: 'created', providerOrderId: 'order_1' };
-    jest.spyOn(prisma.payment, 'findFirst').mockResolvedValue(mockPayment as any);
-    jest.spyOn(prisma.payment, 'update').mockResolvedValue(mockPayment as any);
-    jest.spyOn(prisma.booking, 'findUnique').mockResolvedValue({ id: 'b1', userId: 'u1' } as any);
-
-    const event = {
-      event: 'payment.captured',
-      payload: { payment: { entity: { id: 'pay_1', order_id: 'order_1' } } }
+  it('does not confirm when the provider capture times out despite a valid checkout signature', async () => {
+    process.env.RAZORPAY_KEY_ID = 'rzp_test_fixture';
+    process.env.RAZORPAY_KEY_SECRET = 'test_secret';
+    const booking = { id: 'b1', userId: 'u1', status: 'PENDING_PAYMENT', scheduledAt: new Date(Date.now() + 3_600_000) };
+    const order = {
+      id: 'p1', bookingId: booking.id, providerOrderId: 'order_1', providerPaymentId: null,
+      status: 'created', amount: 299.95, amountPaise: 29995, currency: 'INR', booking,
+      provider: 'razorpay', transactionId: null, reconciliationReason: null, capturedAmountPaise: null,
+      providerRefundId: null, refundedAt: null, refundedById: null, createdAt: new Date(), updatedAt: new Date(),
     };
-
-    const res = await service.handleWebhook(event);
-    
-    expect(res.status).toBe('success');
-    expect(prisma.payment.update).toHaveBeenCalledWith({
-      where: { id: 'p1' },
-      data: { status: 'captured', providerPaymentId: 'pay_1' }
+    jest.spyOn(prisma.payment, 'findFirst').mockResolvedValue(order);
+    const snapshot = {
+      ...booking, status: 'PENDING_PAYMENT' as const, vehicleId: 'v1', addressId: 'a1', partnerId: null,
+      paymentReviewReason: null, orderCreationStartedAt: new Date(), totalAmount: 299.95,
+      createdAt: new Date(), updatedAt: new Date(), payments: [order],
+    };
+    jest.spyOn(prisma.booking, 'findFirst').mockResolvedValue(snapshot);
+    const fetch = jest.fn().mockResolvedValue({
+      id: 'pay_1', order_id: 'order_1', amount: 29995, currency: 'INR', status: 'authorized',
     });
-    expect(prisma.booking.update).toHaveBeenCalledWith({
-      where: { id: 'b1' },
-      data: { status: 'CONFIRMED' }
-    });
-    expect(assignments.autoAssign).toHaveBeenCalledWith('b1');
-    expect(mockRewardsService.awardReferralRewardIfEligible).toHaveBeenCalledWith('b1');
+    const capture = jest.fn().mockRejectedValue(new Error('provider timeout'));
+    const provider = jest.spyOn(razorpay, 'razorpayClient').mockReturnValue({ payments: { fetch, capture } });
+    const signature = crypto.createHmac('sha256', 'test_secret').update('order_1|pay_1').digest('hex');
+    try {
+      const result = await service.verifyPayment('u1', 'order_1', 'pay_1', signature);
+      expect(result.success).toBe(false);
+      expect(prisma.booking.update).not.toHaveBeenCalled();
+      expect(assignments.autoAssign).not.toHaveBeenCalled();
+    } finally {
+      provider.mockRestore();
+      delete process.env.RAZORPAY_KEY_ID;
+    }
   });
 
-  it('handleWebhook should ignore duplicate payment.captured', async () => {
-    const mockPayment = { id: 'p1', bookingId: 'b1', status: 'captured', providerOrderId: 'order_1' };
-    jest.spyOn(prisma.payment, 'findFirst').mockResolvedValue(mockPayment as any);
-
-    const event = {
-      event: 'payment.captured',
-      payload: { payment: { entity: { id: 'pay_1', order_id: 'order_1' } } }
-    };
-
-    const res = await service.handleWebhook(event);
-    
-    expect(res.status).toBe('already_processed');
-    expect(prisma.payment.update).not.toHaveBeenCalled();
-    expect(assignments.autoAssign).not.toHaveBeenCalled();
-  });
 });

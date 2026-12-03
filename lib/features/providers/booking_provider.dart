@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:math';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/network/api_client.dart';
@@ -346,7 +348,11 @@ class BookingProvider extends ChangeNotifier {
       }
 
       final response = await _apiClient.post('/pricing/quote', data: payload);
-      _currentQuote = Quote.fromJson(response.data);
+      final data = response.data;
+      if (data is! Map<String, dynamic> || data['basePrice'] is! num || data['total'] is! num) {
+        throw const FormatException('The server did not provide a valid quote.');
+      }
+      _currentQuote = Quote.fromJson(data);
       return true;
     } catch (e) {
       _error = e.toString();
@@ -364,6 +370,7 @@ class BookingProvider extends ChangeNotifier {
     String? serviceId,
     String? vehicleCategory,
     String? idempotencyKey,
+    String? accountId,
     int? pointsToRedeem,
   }) async {
     final effectiveServiceId = (serviceId != null && serviceId.trim().isNotEmpty)
@@ -400,9 +407,9 @@ class BookingProvider extends ChangeNotifier {
 
       final payload = <String, dynamic>{
         'serviceId': effectiveServiceId,
-        'addonIds': _selectedAddons.map((a) => a.id).toList(),
+        'addonIds': _selectedAddons.map((a) => a.id).toList()..sort(),
         'addressId': addressId,
-        'scheduledAt': scheduledAt.toIso8601String(),
+        'scheduledAt': scheduledAt.toUtc().toIso8601String(),
       };
       if (resolvedVehicleId != null && resolvedVehicleId.isNotEmpty) {
         payload['vehicleId'] = resolvedVehicleId;
@@ -410,15 +417,31 @@ class BookingProvider extends ChangeNotifier {
       if (vehicleCategory != null && vehicleCategory.isNotEmpty) {
         payload['vehicleCategory'] = vehicleCategory;
       }
-      if (idempotencyKey != null && idempotencyKey.trim().isNotEmpty) {
-        payload['idempotencyKey'] = idempotencyKey.trim();
-      }
       if (pointsToRedeem != null && pointsToRedeem > 0) {
         payload['pointsToRedeem'] = pointsToRedeem;
       }
 
+      final prefs = accountId == null ? null : await SharedPreferences.getInstance();
+      final cacheKey = 'checkout:$accountId:${jsonEncode(payload)}';
+      final saved = prefs?.getStringList(cacheKey);
+      if (saved != null && saved.length == 2) {
+        return await retryCheckout(saved[1]);
+      }
+      final random = Random.secure();
+      final key = idempotencyKey?.trim() ?? saved?.firstOrNull ??
+          base64UrlEncode(List<int>.generate(18, (_) => random.nextInt(256)));
+      payload['idempotencyKey'] = key;
+      if (prefs != null && saved == null && !await prefs.setStringList(cacheKey, [key])) {
+        throw const FormatException('Could not save your checkout. Please try again.');
+      }
+
       final response = await _apiClient.post('/bookings', data: payload);
-      return response.data as Map<String, dynamic>;
+      final result = response.data as Map<String, dynamic>;
+      final bookingId = result['bookingId'];
+      if (prefs != null && bookingId is String && bookingId.isNotEmpty) {
+        await prefs.setStringList(cacheKey, [key, bookingId]);
+      }
+      return result;
     } catch (e) {
       _error = e.toString();
       return null;
@@ -428,21 +451,17 @@ class BookingProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> verifyPayment(String orderId, String paymentId, String signature) async {
-    _error = null;
-    try {
-      final response = await _apiClient.post('/payments/verify', data: {
-        'razorpay_order_id': orderId,
-        'razorpay_payment_id': paymentId,
-        'razorpay_signature': signature,
-      });
-      return response.data is Map && (response.data['success'] == true || response.data['orderId'] != null || response.data['id'] != null || response.data['bookingId'] != null);
-    } on AppException catch (e) {
-      _error = e.message;
-      return false;
-    } catch (e) {
-      _error = e.toString();
-      return false;
-    }
+  Future<Map<String, dynamic>> retryCheckout(String bookingId) async {
+    final response = await _apiClient.post('/payments/retry/$bookingId');
+    return response.data as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> verifyPayment(String orderId, String paymentId, String signature) async {
+    final response = await _apiClient.post('/payments/verify', data: {
+      'razorpay_order_id': orderId,
+      'razorpay_payment_id': paymentId,
+      'razorpay_signature': signature,
+    });
+    return response.data as Map<String, dynamic>;
   }
 }

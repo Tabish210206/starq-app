@@ -9,5 +9,6 @@ import { RewardsModule } from '../rewards/rewards.module';
   imports: [AssignmentsModule, NotificationsModule, RewardsModule],
   controllers: [PaymentsController],
   providers: [PaymentsService],
+  exports: [PaymentsService],
 })
 export class PaymentsModule {}

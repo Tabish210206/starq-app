@@ -6,7 +6,7 @@ import 'package:starq_app/app/theme/app_theme.dart';
 import 'package:starq_app/features/providers/booking_provider.dart';
 import 'package:starq_app/features/booking/payment_service.dart';
 import 'package:starq_app/features/vehicles/domain/vehicle.dart' as dv;
-import 'package:starq_app/core/config/env_config.dart';
+import 'package:starq_app/core/errors/app_exception.dart';
 import 'package:starq_app/features/points/points_repository.dart';
 import 'package:starq_app/features/auth/presentation/auth_provider.dart';
 import 'package:starq_app/core/utils/ist_date_time.dart';
@@ -22,28 +22,27 @@ class BookingSummaryScreen extends StatefulWidget {
 
 class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
   bool _isSubmitting = false;
-  String? _checkoutIdempotencyKey;
-  PaymentService? _paymentService;
+  String? _bookingId;
+  int? _amountPaise;
   // Vehicle added from this screen (when the user had none for this service type).
   dv.Vehicle? _addedVehicle;
   Future<void> Function()? _continueToPayment;
   int _pointsBalance = 0;
   bool _redeemPointsSelected = false;
 
-  @override
-  void dispose() {
-    _paymentService?.dispose();
-    super.dispose();
-  }
+  static String _money(int paise) =>
+      '₹${paise ~/ 100}${paise % 100 == 0 ? '' : '.${(paise % 100).toString().padLeft(2, '0')}'}';
 
   @override
   void initState() {
     super.initState();
-    _checkoutIdempotencyKey = 'starq_idem_${DateTime.now().millisecondsSinceEpoch}';
+    _bookingId = widget.data?['resumeBookingId'] as String?;
+    if (_bookingId != null) return;
     RewardsRepository().load().then((acc) {
       if (mounted) setState(() => _pointsBalance = acc.totalBalance);
     }).catchError((_) {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final provider = Provider.of<BookingProvider>(context, listen: false);
       final rawVId = widget.data?['vehicleId'] as String?;
       final sId = widget.data?['serviceId'] as String? ?? provider.selectedService?.id;
@@ -73,7 +72,8 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = Provider.of<BookingProvider>(context);
-    final quote = provider.currentQuote;
+    final resuming = widget.data?['resumeBookingId'] != null;
+    final quote = resuming ? null : provider.currentQuote;
 
     final serviceTitle = quote?.serviceName.isNotEmpty == true
         ? quote!.serviceName
@@ -85,7 +85,9 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
     final vehiclePlate = widget.data?['vehiclePlate'] ?? 'Plate';
 
     final String vehicleDisplayText;
-    if (_addedVehicle != null && (rawVId == null || rawVId.isEmpty)) {
+    if (resuming) {
+      vehicleDisplayText = widget.data?['vehicleTitle']?.toString() ?? 'Registered vehicle';
+    } else if (_addedVehicle != null && (rawVId == null || rawVId.isEmpty)) {
       vehicleDisplayText = '${_addedVehicle!.displayName} · ${_addedVehicle!.registrationNumber.toUpperCase()}';
     } else if (rawVId != null && rawVId.isNotEmpty) {
       vehicleDisplayText = '$vehicleLabel · $vehiclePlate';
@@ -99,28 +101,25 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
     final locationLabel = widget.data?['locationLabel'] ?? 'Location';
     final locationAddress = widget.data?['locationAddress'] ?? '';
 
-    final priceValue = quote != null
-        ? quote.basePrice.toInt()
-        : (servicePrice != null
-            ? (int.tryParse(servicePrice.toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 0)
-            : 0);
-    final addonsVal = quote != null ? quote.addonsTotal.toInt() : 0;
-    final subtotal = priceValue + addonsVal;
-    const convenienceFee = 0;
-
-    // Dynamic 30% maximum discount rule (1 point = ₹1)
-    final maxDiscountAllowed = (subtotal * 30) ~/ 100;
+    final price = servicePrice is num
+        ? servicePrice.toDouble()
+        : double.tryParse(servicePrice?.toString().replaceAll(RegExp(r'[^0-9.]'), '') ?? '');
+    final pricePaise = ((quote?.basePrice ?? price ?? 0) * 100).round();
+    final addonsPaise = ((quote?.addonsTotal ?? 0) * 100).round();
+    final maxDiscountAllowed = ((quote?.subtotal ?? 0) * 30 / 100).floor();
     final maxRedeemable = _pointsBalance < maxDiscountAllowed ? _pointsBalance : maxDiscountAllowed;
     final discountAmount = _redeemPointsSelected ? maxRedeemable : 0;
-    final finalPayableTotal = (subtotal + convenienceFee - discountAmount) < 0 ? 0 : (subtotal + convenienceFee - discountAmount);
-    final points = pointsForAmount(finalPayableTotal);
+    final estimatedPaise = ((quote?.total ?? price ?? 0) * 100).round() - discountAmount * 100;
+    final points = pointsForAmount((_amountPaise ?? estimatedPaise) ~/ 100);
 
     final scheduledDate = date != null ? IstDateTime.toIst(date) : null;
     final dateStr = scheduledDate != null
         ? '${scheduledDate.day} ${_monthShort(scheduledDate.month)}, ${scheduledDate.year}'
         : 'Not selected';
 
-    return Scaffold(
+    return PopScope(
+      canPop: !_isSubmitting,
+      child: Scaffold(
       backgroundColor: Colors.white,
       body: SafeArea(
         child: Column(
@@ -131,7 +130,7 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
               child: Row(
                 children: [
                   IconButton(
-                    onPressed: () => context.pop(),
+                    onPressed: _isSubmitting ? null : () => context.pop(),
                     icon: Icon(Icons.arrow_back_ios_new,
                         size: 18, color: AppColors.textDark),
                   ),
@@ -178,10 +177,10 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                     const SizedBox(height: 16),
                     Text('Price Breakdown', style: AppTextStyles.subheading),
                     const SizedBox(height: 10),
-                    _priceRow(serviceTitle.toString().toLowerCase(), '₹$priceValue'),
-                    if (quote != null && quote.addonsTotal > 0) ...[
+                    if (!resuming) _priceRow(serviceTitle.toString().toLowerCase(), _money(pricePaise)),
+                    if (addonsPaise > 0) ...[
                       const SizedBox(height: 8),
-                      _priceRow('add-ons', '₹${quote.addonsTotal.toInt()}'),
+                      _priceRow('add-ons', _money(addonsPaise)),
                     ],
                     if (discountAmount > 0) ...[
                       const SizedBox(height: 8),
@@ -192,21 +191,23 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                         isBold: true,
                       ),
                     ],
-                    const SizedBox(height: 8),
-                    _priceRow('convenience fee', '₹$convenienceFee'),
+                    if (!resuming) ...[
+                      const SizedBox(height: 8),
+                      _priceRow('convenience fee', '₹0'),
+                    ],
                     const Divider(height: 24),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text('Total', style: AppTextStyles.subheading),
-                        Text('₹$finalPayableTotal',
+                        Text(_money(_amountPaise ?? estimatedPaise),
                             style: AppTextStyles.subheading
                                 .copyWith(color: AppColors.primary)),
                       ],
                     ),
                     const SizedBox(height: 16),
                     // STARQ Points Checkout Redemption Card
-                    Container(
+                    if (!resuming) Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         color: _pointsBalance > 0 ? const Color(0xFFF0FDF4) : Colors.grey.shade50,
@@ -256,7 +257,7 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                                 Switch.adaptive(
                                   value: _redeemPointsSelected,
                                   activeColor: const Color(0xFF16A34A),
-                                  onChanged: (val) {
+                                  onChanged: _isSubmitting || _bookingId != null ? null : (val) {
                                     setState(() {
                                       _redeemPointsSelected = val;
                                     });
@@ -348,41 +349,12 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    // Test Mode Guidance Banner
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.amber.shade50,
-                        border: Border.all(color: Colors.amber.shade400),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(Icons.info_outline, size: 16, color: Colors.amber.shade900),
-                              const SizedBox(width: 6),
-                              Text(
-                                'Razorpay Test Mode Active',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                  color: Colors.amber.shade900,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '• For UPI: enter "success@razorpay"\n• For Card: enter "4111 1111 1111 1111" (any date/cvv)\n(Do not use real bank UPI IDs in test mode)',
-                            style: TextStyle(fontSize: 11, color: Colors.amber.shade900),
-                          ),
-                        ],
+                    if (_bookingId != null) Center(
+                      child: TextButton(
+                        onPressed: _isSubmitting ? null : () => context.go('/bookings'),
+                        child: const Text('My Bookings'),
                       ),
                     ),
-                    const SizedBox(height: 14),
                     Center(
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -402,10 +374,21 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
             Padding(
               padding: const EdgeInsets.all(16),
               child: AppButton(
-                text: _isSubmitting ? 'Processing...' : 'Continue to Payment',
+                text: _isSubmitting ? 'Processing...' : _bookingId == null
+                    ? 'Continue to Payment' : 'Check payment and continue',
                 isLoading: _isSubmitting,
                 onPressed: _continueToPayment = () async {
                   if (_isSubmitting) return;
+                  final existingId = _bookingId;
+                  if (existingId != null) {
+                    await _checkout(
+                      () => context.read<BookingProvider>().retryCheckout(existingId),
+                      serviceTitle: serviceTitle.toString(), vehicleTitle: vehicleDisplayText,
+                      address: (locationAddress.isNotEmpty ? locationAddress : locationLabel).toString(),
+                      time: time.toString(), estimatedPaise: _amountPaise ?? estimatedPaise,
+                    );
+                    return;
+                  }
                   final provider = Provider.of<BookingProvider>(context, listen: false);
                   final dataParams = widget.data ?? {};
                   final rawAddressId = dataParams['addressId'] as String?;
@@ -421,8 +404,8 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                     return;
                   }
 
-                  final date = dataParams['date'] as DateTime? ?? DateTime.now().toUtc();
-                  if (date.toUtc().isBefore(DateTime.now().toUtc()) || date.toUtc().isAtSameMomentAs(DateTime.now().toUtc())) {
+                  final date = dataParams['date'] as DateTime?;
+                  if (date == null || !date.toUtc().isAfter(DateTime.now().toUtc())) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
                         content: Text('Cannot book a service slot in the past. Please select an upcoming date and time.'),
@@ -484,147 +467,22 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
                       return;
                     }
 
-                    final bookingRes = await provider.createBooking(
-                      addressId,
-                      date,
-                      vehicleId: vId,
-                      serviceId: serviceId,
-                      vehicleCategory: vehicleCategory,
-                      idempotencyKey: _checkoutIdempotencyKey,
-                      pointsToRedeem: _redeemPointsSelected ? discountAmount : 0,
-                    );
-                    if (!context.mounted) return;
-
-                    if (bookingRes == null || bookingRes['orderId'] == null) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(provider.error ?? 'Failed to create booking. Please verify service and address.'),
-                          backgroundColor: Colors.red,
-                        ),
-                      );
-                      return;
-                    }
-
-                    final orderId = bookingRes['orderId'].toString();
-                    final bookingMap = bookingRes['booking'] is Map ? bookingRes['booking'] as Map : const {};
-                    // Always charge the amount the server put on the Razorpay order.
-                    final payAmount = ((bookingMap['totalAmount'] as num?)?.toDouble() ?? finalPayableTotal.toDouble());
-
-                    // Development only: server has no Razorpay keys and returned a mock order.
-                    if (orderId.startsWith('order_mock_')) {
-                      final ok = await provider.verifyPayment(
-                        orderId,
-                        'pay_test_${DateTime.now().millisecondsSinceEpoch}',
-                        'sig_test_mock',
-                      );
-                      if (!context.mounted) return;
-                      if (ok) {
-                        context.go('/order-confirmed', extra: {
-                          'bookingId': bookingMap['id']?.toString(),
-                          'amount': payAmount,
-                          'date': date,
-                          'timeSlot': dataParams['time']?.toString() ?? time,
-                          'vehicleTitle': vehicleDisplayText,
-                          'serviceTitle': serviceTitle,
-                          'addressStr': locationAddress.isNotEmpty ? locationAddress : locationLabel,
-                        });
-                      } else {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                          content: Text(provider.error ?? 'Payment could not be completed'),
-                          backgroundColor: Colors.red,
-                        ));
-                      }
-                      return;
-                    }
-
-                    // Use the key the SERVER is configured with, so app and server never mismatch (test vs live).
-                    final serverKey = bookingRes['razorpayKeyId']?.toString();
-                    final keyId = (serverKey != null && serverKey.isNotEmpty) ? serverKey : EnvConfig.razorpayKeyId;
-                    AuthProvider? auth;
-                    try {
-                      auth = Provider.of<AuthProvider>(context, listen: false);
-                    } catch (_) {}
-                    final me = auth?.currentUser;
-
-                    _paymentService?.dispose();
-                    final paymentService = PaymentService();
-                    _paymentService = paymentService;
-                    paymentService.onSuccess = (response) async {
-                      if (mounted) setState(() => _isSubmitting = true);
-                      final ok = await provider.verifyPayment(
-                        response.orderId ?? orderId,
-                        response.paymentId ?? '',
-                        response.signature ?? '',
-                      );
-                      if (mounted) setState(() => _isSubmitting = false);
-                      if (!context.mounted) return;
-                      if (ok) {
-                        context.go('/order-confirmed', extra: {
-                          'bookingId': bookingMap['id']?.toString(),
-                          'amount': payAmount,
-                          'date': date,
-                          'timeSlot': dataParams['time']?.toString() ?? time,
-                          'vehicleTitle': vehicleDisplayText,
-                          'serviceTitle': serviceTitle,
-                          'addressStr': locationAddress.isNotEmpty ? locationAddress : locationLabel,
-                        });
-                      } else {
-                        showDialog(
-                          context: context,
-                          builder: (ctx) => AlertDialog(
-                            title: const Text('Payment received, verification pending'),
-                            content: Text(
-                              '${provider.error ?? 'We could not verify the payment right now.'}\n\n'
-                              'If money was debited, your booking will be confirmed automatically, or refunded. '
-                              'You can check it in My Bookings or contact Help & Support.',
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () {
-                                  Navigator.pop(ctx);
-                                  context.go('/bookings');
-                                },
-                                child: const Text('My Bookings'),
-                              ),
-                            ],
-                          ),
+                    final me = context.read<AuthProvider?>()?.currentUser;
+                    await _checkout(
+                      () async {
+                        final response = await provider.createBooking(
+                          addressId, date, vehicleId: vId, serviceId: serviceId,
+                          vehicleCategory: vehicleCategory, accountId: me?.id,
+                          pointsToRedeem: discountAmount,
                         );
-                      }
-                    };
-                    paymentService.onFailure = (response) {
-                      if (!context.mounted) return;
-                      final cancelled = response.code == 2 || (response.message ?? '').toLowerCase().contains('cancel');
-                      showDialog(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: const Row(
-                            children: [
-                              Icon(Icons.error_outline, color: Colors.red),
-                              SizedBox(width: 8),
-                              Text('Payment not completed'),
-                            ],
-                          ),
-                          content: Text(
-                            cancelled
-                                ? 'You closed the payment window. No money was charged. Tap Pay again to retry.'
-                                : (response.message ?? 'Payment failed. If money was debited it will be auto-refunded in 3–5 days.'),
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(ctx),
-                              child: const Text('OK'),
-                            ),
-                          ],
-                        ),
-                      );
-                    };
-                    paymentService.openCheckout(
-                      orderId: orderId,
-                      amount: payAmount,
-                      keyId: keyId,
-                      description: serviceTitle.toString(),
-                      prefillEmail: me?.email,
-                      prefillContact: me?.phone,
+                        if (response == null) {
+                          throw CheckoutException(provider.error ?? 'Could not create or find the booking.');
+                        }
+                        return response;
+                      },
+                      serviceTitle: serviceTitle.toString(), vehicleTitle: vehicleDisplayText,
+                      address: (locationAddress.isNotEmpty ? locationAddress : locationLabel).toString(),
+                      time: time.toString(), estimatedPaise: estimatedPaise,
                     );
                   } finally {
                     if (mounted) {
@@ -637,7 +495,92 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
           ],
         ),
       ),
+      ),
     );
+  }
+
+  Future<void> _checkout(
+    Future<Map<String, dynamic>> Function() load, {
+    required String serviceTitle,
+    required String vehicleTitle,
+    required String address,
+    required String time,
+    required int estimatedPaise,
+  }) async {
+    setState(() => _isSubmitting = true);
+    final provider = context.read<BookingProvider>();
+    final me = context.read<AuthProvider?>()?.currentUser;
+    void message(String text) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(text)));
+    }
+    try {
+      var response = await load();
+      if (!mounted) return;
+      final bookingId = response['bookingId'];
+      final paise = response['amountPaise'];
+      if (bookingId is! String || bookingId.isEmpty || paise is! int || paise <= 0) {
+        throw const CheckoutException('The server did not provide a valid payment amount or booking reference.');
+      }
+      setState(() {
+        _bookingId = bookingId;
+        _amountPaise = paise;
+      });
+      if (response['checkoutState'] == 'payable') {
+        if (paise != estimatedPaise) {
+          message('The total changed to ${_money(paise)}. Review it before paying.');
+          return;
+        }
+        final orderId = response['orderId'];
+        final keyId = response['razorpayKeyId'];
+        if (orderId is! String || orderId.isEmpty) {
+          throw const CheckoutException('The server did not provide a payment order.');
+        }
+        if (orderId.startsWith('order_mock_')) {
+          response = await provider.verifyPayment(orderId, '', '');
+        } else {
+          if (keyId is! String || keyId.isEmpty) {
+            throw const CheckoutException('The server did not provide a Razorpay key.');
+          }
+          final payment = await PaymentService().openCheckout(
+            orderId: orderId, amountPaise: paise, keyId: keyId,
+            description: serviceTitle, prefillEmail: me?.email, prefillContact: me?.phone,
+          );
+          response = await provider.verifyPayment(orderId, payment.id, payment.signature);
+        }
+        if (!mounted) return;
+        if (response['bookingId'] != bookingId || response['amountPaise'] != paise ||
+            (response['checkoutState'] == 'confirmed' && response['success'] != true)) {
+          throw const CheckoutException('Confirmation could not be verified. Check My Bookings before paying again.');
+        }
+      }
+
+      switch (response['checkoutState']) {
+        case 'confirmed':
+          final booking = response['booking'];
+          final date = booking is Map ? DateTime.tryParse('${booking['scheduledAt']}') : null;
+          context.go('/order-confirmed', extra: {
+            'bookingId': bookingId, 'amount': paise / 100, 'date': date ?? widget.data?['date'],
+            'timeSlot': time, 'vehicleTitle': vehicleTitle, 'serviceTitle': serviceTitle, 'addressStr': address,
+          });
+        case 'closed':
+          message('This booking is no longer payable. See My Bookings for its current status.');
+        case 'review':
+          message('This payment needs review. Check My Bookings or contact support before paying again.');
+        case 'pending':
+          message('Payment is not yet confirmed. Check this booking before paying again.');
+        default:
+          throw const CheckoutException('Could not check payment status. Check My Bookings before paying again.');
+      }
+    } on CheckoutException catch (error) {
+      message(error.message);
+    } on AppException catch (error) {
+      message(error.message);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
   }
 
   Widget _row(IconData icon, String label, String value) {

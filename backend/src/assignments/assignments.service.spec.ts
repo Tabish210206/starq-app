@@ -20,12 +20,13 @@ describe('AssignmentsService', () => {
             },
             partner: {
               findFirst: jest.fn(),
-              update: jest.fn()
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
             },
             bookingStatusHistory: {
               create: jest.fn()
             },
-            $transaction: jest.fn()
+            $queryRaw: jest.fn(),
+            $transaction: jest.fn((run) => run(prisma)),
           },
         },
         {
@@ -49,7 +50,6 @@ describe('AssignmentsService', () => {
       where: { id: 'b1' },
       data: { status: 'ASSIGNMENT_PENDING' }
     });
-    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('should assign a partner and transition to PARTNER_ASSIGNED', async () => {
@@ -58,6 +58,9 @@ describe('AssignmentsService', () => {
 
     await service.autoAssign('b1');
 
-    expect(prisma.$transaction).toHaveBeenCalled();
+    expect(prisma.booking.update).toHaveBeenLastCalledWith({
+      where: { id: 'b1' },
+      data: { status: 'PARTNER_ASSIGNED', partnerId: 'p1' },
+    });
   });
 });

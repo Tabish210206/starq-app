@@ -66,6 +66,7 @@ model User {
   vehicles             Vehicle[]
   addresses            Address[]
   bookings             Booking[]
+  checkoutAttempts     CheckoutAttempt[]
   reviews              Review[]
   pointsLedger         PointsLedger[]
   partnerProfile       Partner?
@@ -220,6 +221,8 @@ model Booking {
   totalAmount Float         @default(0.0)
   scheduledAt DateTime
   createdAt   DateTime      @default(now())
+  orderCreationStartedAt DateTime?
+  paymentReviewReason   String?
   updatedAt   DateTime      @updatedAt
 
   user      User                   @relation(fields: [userId], references: [id])
@@ -230,10 +233,24 @@ model Booking {
   addons    BookingAddon[]
   history          BookingStatusHistory[]
   payments         Payment[]
+  checkoutAttempt  CheckoutAttempt?
   reviews          Review[]
   partnerLocations PartnerLocation[]
   qualifyingReferral Referral?
   complaints       Complaint[]
+}
+
+model CheckoutAttempt {
+  userId      String
+  key         String
+  payloadHash String
+  bookingId   String @unique
+  quote       Json
+
+  user    User    @relation(fields: [userId], references: [id])
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@id([userId, key])
 }
 
 model Notification {
@@ -304,16 +321,24 @@ model Payment {
   id            String   @id @default(uuid())
   bookingId     String
   amount            Float
+  amountPaise       Int
   currency          String   @default("INR")
   status            String
   provider          String   @default("razorpay")
   providerOrderId   String?
   providerPaymentId String?
   transactionId     String?
+  capturedAmountPaise Int?
+  reconciliationReason String?
+  providerRefundId  String? @unique
+  refundedAt        DateTime?
+  refundedById      String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
   booking Booking @relation(fields: [bookingId], references: [id])
+
+  @@index([providerOrderId])
 }
 
 model Review {

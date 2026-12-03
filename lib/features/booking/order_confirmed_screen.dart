@@ -217,6 +217,10 @@ class OrderConfirmedScreen extends StatelessWidget {
                           _detailRow(Icons.calendar_month, 'Date & Time', '$dateStr · $timeStr'),
                           const Divider(height: 18),
                           _detailRow(Icons.place, 'Address', addressStr),
+                          if (amount != null) ...[
+                            const Divider(height: 18),
+                            _detailRow(Icons.payments_outlined, 'Paid', '₹${amount!.toStringAsFixed(2)}'),
+                          ],
                         ],
                       ),
                     ),

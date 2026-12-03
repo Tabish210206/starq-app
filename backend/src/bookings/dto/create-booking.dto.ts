@@ -1,4 +1,4 @@
-import { IsString, IsArray, IsOptional, IsDateString, IsNumber } from 'class-validator';
+import { IsString, IsArray, IsOptional, IsDateString, IsNotEmpty, MaxLength, IsInt, Min } from 'class-validator';
 
 export class CreateBookingDto {
   @IsString()
@@ -9,6 +9,7 @@ export class CreateBookingDto {
   serviceId: string;
 
   @IsArray()
+  @IsString({ each: true })
   @IsOptional()
   addonIds?: string[];
 
@@ -20,11 +21,13 @@ export class CreateBookingDto {
   scheduledAt: string;
 
   @IsString()
-  @IsOptional()
+  @IsNotEmpty()
+  @MaxLength(128)
   idempotencyKey?: string;
 
   @IsOptional()
-  @IsNumber()
+  @IsInt()
+  @Min(0)
   pointsToRedeem?: number;
 
   @IsOptional()

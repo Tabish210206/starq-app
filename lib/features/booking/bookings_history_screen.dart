@@ -77,7 +77,7 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> {
         builder: (ctx) => AlertDialog(
           title: const Text('Cancellation Window Closed'),
           content: const Text(
-            'Bookings can only be cancelled more than 90 minutes before the scheduled start time.\n\nSince less than 90 minutes remain, cancellation is no longer available.',
+            'You can cancel in the app only when more than 90 minutes remain before the scheduled start.',
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
@@ -92,7 +92,7 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Cancel Booking?'),
         content: Text(
-          'Are you sure you want to cancel booking ' + b.bookingNumber + '?\n\nIf you have already paid, your refund request will be submitted for administrative review.',
+          'Cancel booking ${b.bookingNumber}? If your payment was captured, STARQ staff will process the refund manually through Razorpay. Check this booking for updates.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep Booking')),
@@ -130,25 +130,7 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final rawActive = _items.where((b) => b.isActive || b.status == BookingStatus.pendingPayment).toList();
-    final List<Booking> active = [];
-    final confirmedKeys = <String>{};
-    for (final b in rawActive) {
-      if (b.isActive && b.status != BookingStatus.pendingPayment) {
-        final key = '${b.service?.id ?? b.service?.name}_${b.scheduledDate}_${b.scheduledTimeSlot}';
-        confirmedKeys.add(key);
-        active.add(b);
-      }
-    }
-    for (final b in rawActive) {
-      if (b.status == BookingStatus.pendingPayment) {
-        final key = '${b.service?.id ?? b.service?.name}_${b.scheduledDate}_${b.scheduledTimeSlot}';
-        if (!confirmedKeys.contains(key)) {
-          active.add(b);
-        }
-      }
-    }
-
+    final active = _items.where((b) => b.isActive || b.canCheckPayment).toList();
     final completed = _items.where((b) => b.isCompleted || b.status == BookingStatus.customerFeedbackPending).toList();
     final cancelled = _items.where((b) => b.status == BookingStatus.cancelled || b.status == BookingStatus.refunded || b.status == BookingStatus.refundPending).toList();
     final shown = _tab == 'active' ? active : _tab == 'completed' ? completed : cancelled;
@@ -285,7 +267,7 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> {
                                               borderRadius: BorderRadius.circular(6),
                                             ),
                                             child: Text(
-                                              b.statusDisplay,
+                                              b.paymentUnderReview ? 'Payment Review' : b.statusDisplay,
                                               style: TextStyle(
                                                 color: b.isActive ? Colors.green.shade700 : AppColors.textLight,
                                                 fontSize: 11,
@@ -326,7 +308,7 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> {
                               ],
                             ),
                             if (b.status == BookingStatus.confirmed ||
-                                b.status == BookingStatus.pendingPayment ||
+                                b.canCheckPayment ||
                                 b.status == BookingStatus.partnerAssigned ||
                                 b.status == BookingStatus.assignmentPending) ...[
                               const SizedBox(height: 10),
