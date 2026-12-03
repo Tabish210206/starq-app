@@ -13,6 +13,10 @@ export function smsProvider(env: Environment): 'FAST2SMS' | 'MSG91' | undefined 
   if (env.MSG91_AUTH_KEY?.trim() && env.MSG91_TEMPLATE_ID?.trim()) return 'MSG91';
 }
 
+export function trustProxy(env: Environment): 1 | false {
+  return env.OTP_TRUST_PROXY_HOPS === '1' ? 1 : false;
+}
+
 export function validateEnvironment(env: Environment): Environment {
   if (env.OTP_TRUST_PROXY_HOPS !== undefined && !['0', '1'].includes(env.OTP_TRUST_PROXY_HOPS)) {
     throw new Error('OTP_TRUST_PROXY_HOPS must be 0 (direct) or 1 (one trusted ingress)');
@@ -45,6 +49,9 @@ export function validateEnvironment(env: Environment): Environment {
   }
   if (env.PLAY_REVIEW_MODE !== 'true' && !smsProvider(env)) {
     throw new Error('Configure FAST2SMS_API_KEY or both MSG91_AUTH_KEY and MSG91_TEMPLATE_ID in production');
+  }
+  if (env.PLAY_REVIEW_MODE !== 'true' && env.OTP_TRUST_PROXY_HOPS === undefined) {
+    throw new Error('Set OTP_TRUST_PROXY_HOPS in production after verifying the ingress topology (see docs/DEPLOY.md)');
   }
   return env;
 }

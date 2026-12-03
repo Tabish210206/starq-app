@@ -3,7 +3,7 @@ import { validateEnvironment } from './runtime-config';
 
 const production = {
   NODE_ENV: 'production', JWT_SECRET: randomBytes(32).toString('hex'),
-  FAST2SMS_API_KEY: 'local-unused-fixture',
+  FAST2SMS_API_KEY: 'local-unused-fixture', OTP_TRUST_PROXY_HOPS: '0',
 };
 
 describe('production environment validation', () => {
@@ -30,6 +30,12 @@ describe('production environment validation', () => {
     expect(() => validateEnvironment(partial)).toThrow('MSG91_TEMPLATE_ID');
     const complete = { ...partial, MSG91_TEMPLATE_ID: 'otp-template' };
     expect(validateEnvironment(complete)).toEqual(complete);
+  });
+
+  it('requires an explicit ingress trust decision for public OTP', () => {
+    expect(() => validateEnvironment({ ...production, OTP_TRUST_PROXY_HOPS: undefined })).toThrow('OTP_TRUST_PROXY_HOPS');
+    const proxied = { ...production, OTP_TRUST_PROXY_HOPS: '1' };
+    expect(validateEnvironment(proxied)).toEqual(proxied);
   });
 
   it('does not permit live keys in review mode', () => {

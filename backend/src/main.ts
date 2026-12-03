@@ -4,12 +4,13 @@ import { ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
+import { trustProxy } from './config/runtime-config';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
   
   app.setGlobalPrefix('api/v1');
-  app.set('trust proxy', process.env.OTP_TRUST_PROXY_HOPS === '1' ? 1 : false);
+  app.set('trust proxy', trustProxy(process.env));
   
   // Security Headers
   app.use(helmet());

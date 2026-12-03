@@ -29,7 +29,7 @@ services:
       - key: OTP_REQUIRED
         value: 'true'
       - key: OTP_TRUST_PROXY_HOPS
-        value: '1'
+        sync: false
       - key: ALLOW_INSECURE_SOCIAL_LOGIN
         value: 'false'
       - key: ALLOW_MOCK_PAYMENTS

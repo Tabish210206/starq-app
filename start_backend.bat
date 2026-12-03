@@ -8,11 +8,7 @@ if not exist node_modules (
 )
 call npx prisma generate || goto :err
 echo Applying database changes...
-call npx prisma migrate deploy
-if errorlevel 1 (
-  echo migrate deploy failed, trying prisma db push instead...
-  call npx prisma db push || goto :err
-)
+call npx prisma migrate deploy || goto :err
 echo Starting API on http://localhost:3000 ...
 call npm run start:dev
 goto :eof
