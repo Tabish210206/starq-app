@@ -142,13 +142,13 @@ void main() {
       expect(luxPkgs.firstWhere((p) => p.tier == PackageTier.diamond).getPrice(VehicleCategory.luxury), 2599);
       expect(luxPkgs.firstWhere((p) => p.tier == PackageTier.platinum).getPrice(VehicleCategory.luxury), 5099);
 
-      // Bike: Bucket Wash 299, Pressure Wash 399
+      // Bike: Bucket Wash 199, Pressure Wash 299
       expect(kBikeServicePackages.length, 2);
       expect(kBikeServicePackages[0].title, 'Bucket Wash');
-      expect(kBikeServicePackages[0].price, 299);
+      expect(kBikeServicePackages[0].price, 199);
       expect(kBikeServicePackages[0].duration, '20 min');
       expect(kBikeServicePackages[1].title, 'Pressure Wash');
-      expect(kBikeServicePackages[1].price, 399);
+      expect(kBikeServicePackages[1].price, 299);
       expect(kBikeServicePackages[1].duration, '30 min');
     });
 
@@ -243,8 +243,8 @@ void main() {
       // Shows Bike Services, not Car packages
       expect(find.text('Bucket Wash'), findsOneWidget);
       expect(find.text('Pressure Wash'), findsOneWidget);
+      expect(find.text('₹199'), findsOneWidget);
       expect(find.text('₹299'), findsOneWidget);
-      expect(find.text('₹399'), findsOneWidget);
       expect(find.text('Silver — Basic Wash'), findsNothing);
     });
 

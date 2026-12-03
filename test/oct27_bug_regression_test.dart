@@ -158,14 +158,14 @@ void main() {
       expect(servicesByName['Premium Wash']!.variants.first.price, equals(1299.0));
       expect(servicesByName['Premium Wash']!.category.toLowerCase(), equals('car'));
 
-      // 5. Bucket Wash: ₹299 (Bike)
+      // 5. Bucket Wash: ₹199 (Bike)
       expect(servicesByName.containsKey('Bucket Wash'), isTrue);
-      expect(servicesByName['Bucket Wash']!.variants.first.price, equals(299.0));
+      expect(servicesByName['Bucket Wash']!.variants.first.price, equals(199.0));
       expect(servicesByName['Bucket Wash']!.category.toLowerCase(), equals('bike'));
 
-      // 6. Pressure Wash: ₹399 (Bike)
+      // 6. Pressure Wash: ₹299 (Bike)
       expect(servicesByName.containsKey('Pressure Wash'), isTrue);
-      expect(servicesByName['Pressure Wash']!.variants.first.price, equals(399.0));
+      expect(servicesByName['Pressure Wash']!.variants.first.price, equals(299.0));
       expect(servicesByName['Pressure Wash']!.category.toLowerCase(), equals('bike'));
 
       // Verify variant IDs exist and are not empty
@@ -332,10 +332,10 @@ void main() {
       // Successfully parsed the valid bookings without crashing
       expect(bookings.length, equals(3));
       expect(bookings[0].id, equals('b_1'));
-      expect(bookings[0].bookingNumber, equals('BK-001'));
+      expect(bookings[0].bookingNumber, equals('STQ-BK-001'));
       expect(bookings[0].finalTotalAmount, equals(249.0));
       expect(bookings[2].id, equals('b_2'));
-      expect(bookings[2].bookingNumber, equals('BK-002'));
+      expect(bookings[2].bookingNumber, equals('STQ-BK-002'));
       expect(bookings[2].finalTotalAmount, equals(999.0));
     });
 

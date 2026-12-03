@@ -104,6 +104,7 @@ export class AccountDeletionService {
 
       await tx.partnerApplication.deleteMany({ where: { userId } });
       await tx.partnerUpload.deleteMany({ where: { userId } });
+      await tx.checkoutAttempt.deleteMany({ where: { userId } });
       await tx.deviceToken.deleteMany({ where: { userId } });
       await tx.notification.deleteMany({ where: { OR: [{ userId }, { bookingId: { in: ownedIds } }] } });
       await tx.complaint.deleteMany({ where: { OR: [{ userId }, { bookingId: { in: ownedIds } }] } });

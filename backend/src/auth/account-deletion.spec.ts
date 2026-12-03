@@ -135,8 +135,12 @@ const database = process.env.ACCOUNT_DELETION_TEST_DATABASE_URL;
     const other = await account([Role.CUSTOMER]);
     const retained = await booking(user.id, 'REFUND_PENDING');
     const draft = await booking(user.id, 'DRAFT');
+    await prisma.checkoutAttempt.createMany({ data: [
+      { bookingId: retained.id, userId: user.id, quote: { total: 99 }, closedAt: new Date() },
+      { bookingId: draft.id, userId: user.id, quote: { total: 99 } },
+    ] });
     const payment = await prisma.payment.create({ data: {
-      bookingId: retained.id, amount: 99, status: 'captured', providerPaymentId: 'synthetic-fixture-reference',
+      bookingId: retained.id, amount: 99, amountPaise: 9900, status: 'captured', providerPaymentId: 'synthetic-fixture-reference',
     } });
     await prisma.bookingStatusHistory.create({ data: {
       bookingId: retained.id, status: 'REFUND_PENDING', notes: 'Private cancellation reason',
@@ -170,6 +174,7 @@ const database = process.env.ACCOUNT_DELETION_TEST_DATABASE_URL;
     expect(await prisma.address.findUnique({ where: { id: retained.addressId } })).toBeNull();
     expect(await prisma.notification.count({ where: { userId: user.id } })).toBe(0);
     expect(await prisma.deviceToken.count({ where: { userId: user.id } })).toBe(0);
+    expect(await prisma.checkoutAttempt.count({ where: { userId: user.id } })).toBe(0);
     expect(await prisma.pointsLedger.count({ where: { userId: user.id } })).toBe(0);
     expect(await prisma.referral.findUnique({ where: { refereeId: other.user.id } })).toMatchObject({
       referrerId: null, referralCode: null, status: 'PENDING',
@@ -220,7 +225,7 @@ const database = process.env.ACCOUNT_DELETION_TEST_DATABASE_URL;
     expect((await request('DELETE', token)).status).toBe(409);
     await prisma.booking.update({ where: { id: active.id }, data: { status: 'CANCELLED' } });
     const checkout = await booking(user.id, 'PENDING_PAYMENT');
-    await prisma.payment.create({ data: { bookingId: checkout.id, amount: 99, status: 'created', providerOrderId: 'fixture-order' } });
+    await prisma.payment.create({ data: { bookingId: checkout.id, amount: 99, amountPaise: 9900, status: 'created', providerOrderId: 'fixture-order' } });
     expect((await request('DELETE', token)).status).toBe(409);
     expect((await request('GET', token)).status).toBe(200);
     expect(await prisma.address.findUnique({ where: { id: active.addressId } })).toMatchObject({ line1: '123 Private Lane' });
@@ -235,7 +240,7 @@ const database = process.env.ACCOUNT_DELETION_TEST_DATABASE_URL;
     expect((await request('DELETE', referrer.token)).status).toBe(200);
 
     const job = await booking(referee.user.id, 'COMPLETED');
-    await prisma.payment.create({ data: { bookingId: job.id, amount: 99, status: 'captured', providerPaymentId: crypto.randomUUID() } });
+    await prisma.payment.create({ data: { bookingId: job.id, amount: 99, amountPaise: 9900, status: 'captured', providerPaymentId: crypto.randomUUID() } });
     await expect(rewards.awardReferralRewardIfEligible(job.id)).resolves.toMatchObject({
       awarded: true, referrerPointsAwarded: 0, refereePointsAwarded: 100,
     });
@@ -270,7 +275,7 @@ const database = process.env.ACCOUNT_DELETION_TEST_DATABASE_URL;
     ]));
 
     await prisma.booking.update({ where: { id: job.id }, data: { status: 'CANCELLED' } });
-    await prisma.payment.create({ data: { bookingId: job.id, amount: 99, status: 'captured', providerPaymentId: crypto.randomUUID() } });
+    await prisma.payment.create({ data: { bookingId: job.id, amount: 99, amountPaise: 9900, status: 'captured', providerPaymentId: crypto.randomUUID() } });
     const cancellation = await prisma.bookingStatusHistory.create({ data: {
       bookingId: job.id, status: 'CANCELLED', notes: 'Cancelled by Customer: private',
     } });

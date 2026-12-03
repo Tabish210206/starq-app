@@ -105,7 +105,7 @@ void main() {
 
       expect(booking.id, 'cm2b7x9ab0001xyz123456789');
       // bookingNumber derived from id
-      expect(booking.bookingNumber, '#CM2B7X9A');
+      expect(booking.bookingNumber, 'STQ-CM2B7X9A');
       // customerId mapped from userId
       expect(booking.customerId, 'usr_customer_456');
       // status parsed from string
@@ -136,20 +136,20 @@ void main() {
       expect(booking.scheduledTimeSlot, isNotEmpty);
     });
 
-    test('preserves explicit bookingNumber if present in payload', () {
+    test('adds the STARQ prefix to an explicit booking number', () {
       final json = Map<String, dynamic>.from(prismaBookingJson);
       json['bookingNumber'] = 'STRQ-2026-001';
 
       final booking = Booking.fromJson(json);
-      expect(booking.bookingNumber, 'STRQ-2026-001');
+      expect(booking.bookingNumber, 'STQ-STRQ-2026-001');
     });
 
     test('falls back correctly for short id or missing id', () {
       final shortJson = {'id': 'abc', 'userId': 'u1', 'status': 'COMPLETED'};
-      expect(Booking.fromJson(shortJson).bookingNumber, '#ABC');
+      expect(Booking.fromJson(shortJson).bookingNumber, 'STQ-ABC');
 
       final emptyJson = {'id': '', 'userId': 'u1', 'status': 'COMPLETED'};
-      expect(Booking.fromJson(emptyJson).bookingNumber, 'Booking');
+      expect(Booking.fromJson(emptyJson).bookingNumber, 'STQ-BOOKING');
     });
 
     test('supports legacy flat service and partner formats', () {
@@ -181,7 +181,7 @@ void main() {
       };
 
       final booking = Booking.fromJson(legacyJson);
-      expect(booking.bookingNumber, 'LEGACY-001');
+      expect(booking.bookingNumber, 'STQ-LEGACY-001');
       expect(booking.customerId, 'cust_1');
       expect(booking.status, BookingStatus.serviceCompleted);
       expect(booking.isCompleted, isTrue);

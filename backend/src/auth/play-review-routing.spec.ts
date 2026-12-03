@@ -5,6 +5,7 @@ import { JwtService } from '@nestjs/jwt';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import * as bcrypt from 'bcryptjs';
+import { AccountDeletionService } from './account-deletion.service';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
@@ -15,6 +16,7 @@ import { playReviewRouting } from './play-review-routing';
 import { Roles } from './roles.decorator';
 import { RolesGuard } from './roles.guard';
 import { PrismaService } from '../prisma/prisma.service';
+import { PrivateStorageService } from '../storage/private-storage.service';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller()
@@ -77,6 +79,8 @@ describe('Play review routing across disposable HTTP services', () => {
       controllers: [AuthController, FixtureReads],
       providers: [
         AuthService, JwtStrategy, RolesGuard,
+        AccountDeletionService,
+        { provide: PrivateStorageService, useValue: {} },
         { provide: ConfigService, useValue: new ConfigService({ JWT_SECRET: secret, PLAY_REVIEW_MODE: 'true' }) },
         { provide: JwtService, useValue: new JwtService({ secret, signOptions: { issuer: playReviewIssuer, expiresIn: '5m' } }) },
         { provide: OtpService, useValue: {} },

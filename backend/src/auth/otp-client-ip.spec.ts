@@ -3,6 +3,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { trustProxy } from '../config/runtime-config';
 import { PrismaService } from '../prisma/prisma.service';
+import { AccountDeletionService } from './account-deletion.service';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 
@@ -17,7 +18,11 @@ describe.each([
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [AuthController],
-      providers: [{ provide: AuthService, useValue: { sendOtp } }, { provide: PrismaService, useValue: {} }],
+      providers: [
+        { provide: AuthService, useValue: { sendOtp } },
+        { provide: PrismaService, useValue: {} },
+        { provide: AccountDeletionService, useValue: {} },
+      ],
     }).compile();
     app = moduleRef.createNestApplication<NestExpressApplication>();
     app.setGlobalPrefix('api/v1');
