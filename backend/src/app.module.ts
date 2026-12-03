@@ -17,6 +17,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { AdminModule } from './admin/admin.module';
 import { ComplaintsModule } from './complaints/complaints.module';
 import { StorageModule } from './storage/storage.module';
+import { GeocodingModule } from './geocoding/geocoding.module';
 
 import { Module } from '@nestjs/common';
 import { validateEnvironment } from './config/runtime-config';
@@ -33,6 +34,7 @@ import { HealthController } from './health/health.controller';
     ServicesModule,
     AddonsModule,
     AddressesModule,
+    GeocodingModule,
     BookingsModule,
     PaymentsModule,
     ReviewsModule,

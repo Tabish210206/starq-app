@@ -41,6 +41,8 @@ The readiness URL is `/api/v1/health`: HTTP 200 means the process can query Post
 
 OTP codes last five minutes, are single-use and stop after three incorrect attempts. SMS requests are limited to one per phone per 30 seconds, five per phone per rolling hour and twenty per client IP per rolling hour, even when delivery fails. Expired challenge and send-history rows older than 24 hours are pruned during later traffic. Monitor OTP dispatch failures and rate-limit responses separately from readiness; never log OTPs in production.
 
+Set `GOOGLE_GEOCODING_API_KEY` on the API service to enable address search and reverse geocoding. Use a server key restricted to the Geocoding API and the server's outbound addresses. The Android Maps key belongs in the app build.
+
 ## Bootstrap a staff operator
 
 From a trusted one-off shell on the migrated deployment, supply `ADMIN_PASSWORD` (unique random password, 16+ characters and at most 72 UTF-8 bytes) from the owner vault. The CLI takes an email, optional display name and optional Indian mobile number; omit the phone if the operator should only use password login.
