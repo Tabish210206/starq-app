@@ -419,7 +419,6 @@ void main() {
             path: '/booking-summary',
             builder: (context, state) => BookingSummaryScreen(
               data: {
-                'date': DateTime.now().add(const Duration(days: 1)),
                 'addressId': 'verified-addr-99',
                 'date': DateTime.now().toUtc().add(const Duration(days: 1)),
                 'serviceId': 'service-valid-1',
@@ -427,7 +426,6 @@ void main() {
                 'servicePrice': '₹279',
                 'vehicleLabel': 'Honda City',
                 'vehiclePlate': 'DL 01 AB 1234',
-                'date': DateTime.now().toUtc().add(const Duration(days: 1)),
               },
             ),
           ),

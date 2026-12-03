@@ -9,7 +9,6 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:starq_app/app/theme/app_theme.dart';
-import 'package:starq_app/core/errors/app_exception.dart';
 import 'package:starq_app/core/network/api_client.dart';
 import 'package:starq_app/core/widgets/custom_button.dart';
 import 'package:starq_app/features/booking/booking_summary_screen.dart';

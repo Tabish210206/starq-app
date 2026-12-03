@@ -304,7 +304,6 @@ void main() {
             theme: ThemeData(useMaterial3: false, splashFactory: NoSplash.splashFactory),
             home: BookingSummaryScreen(
               data: {
-                'date': DateTime.now().add(const Duration(days: 1)),
                 'addressId': 'addr_valid_123',
                 'date': DateTime.now().toUtc().add(const Duration(days: 1)),
                 // serviceId intentionally omitted/empty
@@ -346,7 +345,6 @@ void main() {
             path: '/booking-summary',
             builder: (context, state) => BookingSummaryScreen(
               data: {
-                'date': DateTime.now().add(const Duration(days: 1)),
                 'addressId': 'addr_valid_123',
                 'date': scheduledAt,
                 'serviceId': '9eaa3c73-830c-402f-afae-106488ec19c6',
@@ -513,7 +511,6 @@ void main() {
             theme: ThemeData(useMaterial3: false, splashFactory: NoSplash.splashFactory),
             home: BookingSummaryScreen(
               data: {
-                'date': DateTime.now().add(const Duration(days: 1)),
                 'addressId': 'addr_valid_123',
                 'date': DateTime.now().toUtc().add(const Duration(days: 1)),
                 'serviceId': '9eaa3c73-830c-402f-afae-106488ec19c6',
