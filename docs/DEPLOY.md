@@ -33,7 +33,7 @@ The readiness URL is `/api/v1/health`: HTTP 200 means the process can query Post
 | `OTP_TRUST_PROXY_HOPS` | Required in production (outside review mode); the Blueprint prompts for it and the API refuses to boot without it. `0`: use the socket address. `1`: trust the nearest proxy to append the real client IP to `X-Forwarded-For`. Set `1` only after the ingress check under **Owner actions** confirms exactly one appending trusted hop and no alternate direct route to the API. If every request reaches the API from a shared edge address, the twenty-per-IP hourly cap applies to all clients together. |
 | `SECURE_DOCS_DIR` | Absolute directory on the mounted disk: `/var/data/starq-private` in this Blueprint. Never serve it as static content. |
 | `CORS_ORIGIN` | Optional comma-separated HTTPS origins for browser clients. Leave unset for the native app alone. |
-| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Set owner-managed live merchant keys and webhook signing secret for paid rollout. Use test keys only on isolated review/staging. Deliver `payment.captured`, `payment.failed` and `order.paid` to `/api/v1/payments/webhook`. |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Set all three to enable paid production checkout. Use owner-managed live merchant keys and a separate random webhook signing secret, for example one generated with `openssl rand -hex 32`. Leave all three empty to start public production with payments unavailable. Use test credentials only in non-production staging. Deliver `payment.captured`, `payment.failed` and `order.paid` to `/api/v1/payments/webhook`. |
 | `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Optional Firebase service account configuration. Omit all three unless client delivery is wired and tested. Literal `\n` in the private key is supported. |
 | `PARTNER_SCHEDULING_BUFFER_MINUTES`, `REVIEW_REWARD_POINTS` | Optional business overrides. Defaults: 30 minutes, 10 points. |
 | `DISABLE_PHOTO_RETENTION_CLEANUP` | Leave unset/false to run photo cleanup. |
@@ -50,11 +50,11 @@ npm run create-admin -- "$OPERATOR_EMAIL" 'STARQ Operator'
 unset ADMIN_PASSWORD
 ```
 
-The command creates an admin or repairs/promotes an existing account under that email, preserving any existing roles and setting the supplied password. Sign in using email and confirm `/api/v1/admin/stats` succeeds. Don't use reviewer credentials for real operations.
+Use a dedicated email and, if supplied, a dedicated phone. The command fails if either is already in use and leaves the existing identity untouched. Sign in using email and confirm `/api/v1/admin/stats` succeeds. Don't use reviewer credentials for real operations.
 
 ## Play reviewer access
 
-Admin authorization sees the entire database. **Never seed Play reviewers into the customer database or give a reviewer a production operator account.** Prepare an isolated HTTPS review environment with its own empty migrated database, JWT secret and private disk; never restore real data into it. Set `NODE_ENV=production`, `PLAY_REVIEW_MODE=true`, and keep impersonation and mock payments disabled. In review mode OTP issuance and public registration are off; regular password login verifies individual account passwords. Leave SMS/Firebase credentials unset. Leave Razorpay unset if review uses only the sample history; for a sandbox checkout walkthrough supply only Razorpay test-mode keys and a separate test webhook. Never direct reviewers to a live checkout.
+Admin authorization sees the entire database. **Never seed Play reviewers into the customer database or give a reviewer a production operator account.** Prepare an isolated HTTPS review environment with its own empty migrated database, JWT secret and private disk; never restore real data into it. Set `NODE_ENV=production`, `PLAY_REVIEW_MODE=true`, and keep impersonation and mock payments disabled. In review mode OTP issuance and public registration are off; regular password login verifies individual account passwords. Leave SMS/Firebase credentials unset. Leave the Razorpay key ID, key secret, and webhook secret unset. Review uses the seeded history and disables checkout. The three fixture accounts are protected from self-deletion in this environment.
 
 Supply three distinct random passwords (16+ characters and at most 72 UTF-8 bytes) to the one-off shell as `PLAY_REVIEW_CUSTOMER_PASSWORD`, `PLAY_REVIEW_PARTNER_PASSWORD`, `PLAY_REVIEW_ADMIN_PASSWORD`. From `backend/`:
 
@@ -64,13 +64,13 @@ npm run seed:play-review
 unset PLAY_REVIEW_CUSTOMER_PASSWORD PLAY_REVIEW_PARTNER_PASSWORD PLAY_REVIEW_ADMIN_PASSWORD
 ```
 
-The seed refuses databases containing other accounts and reuses the same account and fixture IDs on repeat runs. It creates no phone numbers, identity documents, payment records or real dispatches. Test the exact Play review artifact against that isolated HTTPS endpoint from outside the office/network:
+The seed refuses databases containing other accounts and reuses the same account and fixture IDs on repeat runs. It creates no phone numbers, identity documents, payment records or real dispatches. Smoke-test the isolated HTTPS fixture service from an external network using a locally configured client:
 
 - `customer@review.starq.invalid`: choose email/password on Sign In; open **Bookings** to see the sample completed wash.
 - `partner@review.starq.invalid`: sign in the same way; open job history to inspect the sample assigned partner booking.
 - `admin@review.starq.invalid`: sign in the same way; open **Overview** or **Bookings**. The completed example is synthetic and paid nothing.
 
-In Play Console **App access**, share the working credentials and steps privately, including how the submitted build reaches the review environment. Keep access reusable and location-independent while review is active. If the public artifact is configured for the live endpoint, do not reuse its host/data for admin review after public rollout; agree a safe review routing/artifact flow and verify it with Play before submission. Rotate credentials and replace the synthetic environment when no longer needed. Never copy those accounts into the live DB.
+**Submission blocker:** The production artifact uses one bundled public API URL. The backend currently has no trusted ingress that can route verified reviewer sessions from that URL to the isolated review service. A build pointed at the review endpoint can smoke-test fixtures, but cannot serve public signup and OTP. Before public submission, verify routing through the exact release artifact for ordinary signup and OTP, all three reviewer roles, and rejection of reviewer sessions by the production data service. Share the verified steps and credentials privately in Play Console **App access** and keep the credentials reusable and location-independent while review is active. Rotate the passwords when review ends.
 
 ## Local verification
 
@@ -80,7 +80,7 @@ To exercise admin provisioning and OTP controls without real SMS, set `STARQ_TES
 
 - Confirm the database plan provides [point-in-time recovery and exports](https://render.com/docs/postgresql-backups), set a retention policy, and take an encrypted pre-deploy export before schema changes. Limit backup access to owner-designated operators.
 - Use Render [encrypted disk snapshots](https://render.com/docs/disks#disk-snapshots) and separate encrypted private-file exports for the required retention period. Coordinate files and DB recovery points: DB records refer to filenames on the disk. Keep uploads, exports and download links private.
-- Rehearse restoring DB and files to an isolated service. Confirm readiness, a staff login and an authorized private file download; verify a non-authorized account is denied. Alert on failed health, disk capacity, OTP send failures and Razorpay webhook/capture errors. Test real OTP and sandbox checkout separately from the readiness probe.
+- Rehearse restoring DB and files to an isolated service. Confirm readiness, a staff login and an authorized private file download; verify a non-authorized account is denied. Alert on failed health, disk capacity, OTP send failures and Razorpay webhook/capture errors. Test real OTP and non-production checkout separately from the readiness probe.
 
 ## Owner actions
 

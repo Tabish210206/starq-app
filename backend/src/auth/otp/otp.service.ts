@@ -56,6 +56,7 @@ export class OtpService {
     const provider = this.activeProvider;
     if (!provider) throw new ServiceUnavailableException('SMS verification is unavailable');
     const phone = this.phone(rawPhone);
+    const phoneLockKey = this.digest(`phone:${phone}`).readInt32BE();
     const ipDigest = this.digest(`ip:${ip}`);
     const ipHash = ipDigest.toString('hex');
     const now = Date.now();
@@ -64,16 +65,16 @@ export class OtpService {
       await this.prisma.otpCode.deleteMany({ where: { createdAt: { lt: new Date(now - 24 * HOUR_MS) } } });
     }
 
-    const { id, code } = await this.prisma.$transaction(async (tx) => {
+    const { id, code, createdAt } = await this.prisma.$transaction(async (tx) => {
       // Reserve quota before calling the SMS service; parallel requests must not race the counts.
-      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(1, ${this.digest(`phone:${phone}`).readInt32BE()}::int)`;
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(1, ${phoneLockKey}::int)`;
       await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(2, ${ipDigest.readInt32BE()}::int)`;
       const createdAt = new Date();
       const hourAgo = new Date(createdAt.getTime() - HOUR_MS);
       const phoneSends = await tx.otpCode.findMany({
         where: { phone, createdAt: { gt: hourAgo } },
         orderBy: { createdAt: 'desc' },
-        select: { createdAt: true },
+        select: { createdAt: true, purpose: true, codeHash: true },
         take: MAX_PHONE_SENDS,
       });
       if (phoneSends.length >= MAX_PHONE_SENDS ||
@@ -81,18 +82,34 @@ export class OtpService {
           await tx.otpCode.count({ where: { ipHash, createdAt: { gt: hourAgo } } }) >= MAX_IP_SENDS) {
         throw new HttpException('Too many OTP requests. Please try again later.', HttpStatus.TOO_MANY_REQUESTS);
       }
-      await tx.otpCode.updateMany({ where: { phone, purpose, consumedAt: null }, data: { consumedAt: createdAt } });
-      const code = randomInt(100000, 1000000).toString();
+      let code: string;
+      let codeHash: string;
+      do {
+        code = randomInt(100000, 1000000).toString();
+        codeHash = this.digest(`otp:${phone}:${purpose}:${code}`).toString('hex');
+      } while (phoneSends.some((challenge) => challenge.purpose === purpose && challenge.codeHash === codeHash));
       const { id } = await tx.otpCode.create({
-        data: { phone, purpose, ipHash, codeHash: this.digest(`otp:${phone}:${purpose}:${code}`).toString('hex'), expiresAt: createdAt, createdAt },
+        data: { phone, purpose, ipHash, codeHash, expiresAt: createdAt, createdAt },
         select: { id: true },
       });
-      return { id, code };
+      return { id, code, createdAt };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
     const result = await provider.sendOtp(phone, code);
     if (!result.success) throw new ServiceUnavailableException('Failed to dispatch SMS verification code');
-    await this.prisma.otpCode.update({ where: { id }, data: { expiresAt: new Date(Date.now() + EXPIRY_SECONDS * 1000) } });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(1, ${phoneLockKey}::int)`;
+      const activatedAt = new Date();
+      const { count } = await tx.otpCode.updateMany({
+        where: { id, consumedAt: null },
+        data: { expiresAt: new Date(activatedAt.getTime() + EXPIRY_SECONDS * 1000) },
+      });
+      if (count !== 1) throw new ServiceUnavailableException('Verification code was superseded');
+      await tx.otpCode.updateMany({
+        where: { phone, purpose, consumedAt: null, createdAt: { lt: createdAt } },
+        data: { consumedAt: activatedAt },
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
     return {
       success: true,
       message: 'Verification code sent successfully',

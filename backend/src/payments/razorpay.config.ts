@@ -14,7 +14,7 @@ export function razorpayKeys() {
 
 /** Mock (fake) payments are only ever allowed outside production AND when Razorpay keys are absent. */
 export function mockPaymentsAllowed() {
-  if (process.env.NODE_ENV === 'production') return false;
+  if (process.env.NODE_ENV === 'production' || process.env.PLAY_REVIEW_MODE === 'true') return false;
   if ((process.env.ALLOW_MOCK_PAYMENTS ?? 'true').toLowerCase() === 'false') return false;
   return !razorpayKeys().configured;
 }

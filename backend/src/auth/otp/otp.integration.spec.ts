@@ -110,6 +110,26 @@ integration('OTP delivery and durable challenges', () => {
     await expect(otp.send(phone, LOGIN, ip)).rejects.toMatchObject({ status: 429 });
   });
 
+  it.each([false, true])('replaces the current code only on successful resend (success: %s)', async (success) => {
+    const otp = service();
+    await otp.send(phone, LOGIN, ip);
+    const original = dispatchedCode();
+    await prisma.$executeRaw`UPDATE "OtpCode" SET "createdAt" = "createdAt" - interval '31 seconds' WHERE phone = ${phone}`;
+
+    if (success) {
+      await otp.send(phone, LOGIN, ip);
+      const replacement = dispatchedCode();
+      await expect(otp.verify(phone, LOGIN, original)).rejects.toMatchObject({ status: 400 });
+      await expect(otp.verify(phone, LOGIN, replacement)).resolves.toBeUndefined();
+    } else {
+      send.mockImplementationOnce(async () => Response.json({ return: false }, { status: 503 }));
+      await expect(otp.send(phone, LOGIN, ip)).rejects.toMatchObject({ status: 503 });
+      await expect(otp.verify(phone, LOGIN, dispatchedCode())).rejects.toMatchObject({ status: 400 });
+      await expect(otp.verify(phone, LOGIN, original)).resolves.toBeUndefined();
+      await expect(otp.send(phone, LOGIN, ip)).rejects.toMatchObject({ status: 429 });
+    }
+  });
+
   it('uses MSG91 when configured without Fast2SMS', async () => {
     Object.assign(process.env, { FAST2SMS_API_KEY: '', MSG91_AUTH_KEY: 'local-msg91-fixture', MSG91_TEMPLATE_ID: 'review-template' });
     send.mockImplementationOnce(async () => Response.json({ type: 'success' }));

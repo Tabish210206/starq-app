@@ -72,6 +72,24 @@ describe('AuthService', () => {
     expect(service).toBeDefined();
   });
 
+  it.each(['customer', 'partner', 'admin'])('protects only the review deployment’s %s fixture', async (role) => {
+    const id = `play-review-${role}`;
+    jest.replaceProperty(process, 'env', { ...process.env, PLAY_REVIEW_MODE: 'true' });
+    try {
+      await expect(service.deleteAccount(id)).rejects.toMatchObject({ status: 403 });
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
+
+      process.env.PLAY_REVIEW_MODE = 'false';
+      mockPrisma.user.findUnique.mockResolvedValueOnce({ id });
+      await expect(service.deleteAccount(id)).resolves.toMatchObject({ success: true });
+      expect(mockPrisma.user.update).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id }, data: expect.objectContaining({ password: '' }),
+      }));
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
   describe('register', () => {
     it('should successfully register a new user without a referral code', async () => {
       mockPrisma.user.findFirst.mockResolvedValue(null);

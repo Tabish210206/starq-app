@@ -11,6 +11,6 @@
 - **AAB**: **BLOCKED** locally by sandbox (Requires you to run `flutter build appbundle --release` manually)
 - **HTTPS**: **MANUAL** (Requires SSL configuration on your VPS/Server)
 - **CORS**: **READY** (Configured via `CORS_ORIGIN` env variable cleanly)
-- **PLAY STORE**: **MANUAL** (Requires publishing the AAB to the internal track)
+- **PLAY STORE**: **MANUAL** (Target the public production track once the release checks pass. Use internal testing as the fallback)
 
 *Use the [deployment runbook](DEPLOY.md) to verify the hosted backend before setting the release API URL.*

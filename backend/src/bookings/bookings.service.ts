@@ -25,6 +25,9 @@ export class BookingsService {
   }
 
   async create(userId: string, createBookingDto: CreateBookingDto) {
+    if (process.env.PLAY_REVIEW_MODE === 'true') {
+      throw new ForbiddenException('Checkout is unavailable in Play review');
+    }
     const rawIdempotencyKey = createBookingDto.idempotencyKey?.trim();
     if (rawIdempotencyKey) {
       const cached = this.idempotencyStore.get(rawIdempotencyKey);

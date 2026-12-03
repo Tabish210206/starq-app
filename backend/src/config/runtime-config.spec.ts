@@ -38,9 +38,36 @@ describe('production environment validation', () => {
     expect(validateEnvironment(proxied)).toEqual(proxied);
   });
 
-  it('does not permit live keys in review mode', () => {
+  const paid = {
+    ...production,
+    RAZORPAY_KEY_ID: 'rzp_live_LocalFixture123',
+    RAZORPAY_KEY_SECRET: randomBytes(16).toString('hex'),
+    RAZORPAY_WEBHOOK_SECRET: randomBytes(32).toString('hex'),
+  };
+
+  it.each<[string, string | undefined]>([
+    ['RAZORPAY_KEY_ID', 'rzp_live_XXXXXXXXXXXX'],
+    ['RAZORPAY_KEY_ID', 'rzp_test_LocalFixture123'],
+    ['RAZORPAY_KEY_ID', undefined],
+    ['RAZORPAY_KEY_SECRET', undefined],
+    ['RAZORPAY_KEY_SECRET', 'XXXXXXXXXXXXXXXXXXXX'],
+    ['RAZORPAY_WEBHOOK_SECRET', undefined],
+    ['RAZORPAY_WEBHOOK_SECRET', 'choose_a_webhook_secret'],
+    ['RAZORPAY_WEBHOOK_SECRET', paid.RAZORPAY_KEY_SECRET],
+  ])('rejects unsafe production payment configuration for %s (%s)', (key, value) => {
+    expect(() => validateEnvironment({ ...paid, [key]: value })).toThrow(key);
+  });
+
+  it('accepts complete live configuration and allows payments to be disabled', () => {
+    expect(validateEnvironment(paid)).toEqual(paid);
+    expect(validateEnvironment(production)).toEqual(production);
+  });
+
+  it('requires every Razorpay credential to be unset in review mode', () => {
     const review = { ...production, FAST2SMS_API_KEY: '', PLAY_REVIEW_MODE: 'true' };
     expect(validateEnvironment(review)).toEqual(review);
-    expect(() => validateEnvironment({ ...review, RAZORPAY_KEY_ID: 'rzp_live_fixture' })).toThrow('RAZORPAY_KEY_ID');
+    expect(() => validateEnvironment({ ...review, RAZORPAY_KEY_ID: 'rzp_test_fixture' })).toThrow('RAZORPAY_KEY_ID');
+    expect(() => validateEnvironment({ ...review, RAZORPAY_KEY_SECRET: paid.RAZORPAY_KEY_SECRET })).toThrow('RAZORPAY_KEY_SECRET');
+    expect(() => validateEnvironment({ ...review, RAZORPAY_WEBHOOK_SECRET: paid.RAZORPAY_WEBHOOK_SECRET })).toThrow('RAZORPAY_WEBHOOK_SECRET');
   });
 });

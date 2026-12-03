@@ -1,10 +1,10 @@
 /**
- * Creates (or promotes) an ADMIN user.
+ * Creates a new ADMIN user.
  * Usage: provision ADMIN_PASSWORD in the environment, then npm run create-admin -- <email> [fullName] [phone]
  */
 import { PrismaClient } from '@prisma/client';
 import { hashProvisioningPassword } from './provisioning-password';
-import { normalizeIndianPhone } from '../src/auth/phone.util';
+import { normalizeIndianPhone, phoneLookupVariants } from '../src/auth/phone.util';
 import { isEmail } from 'class-validator';
 
 async function main() {
@@ -16,18 +16,19 @@ async function main() {
   const password = await hashProvisioningPassword('ADMIN_PASSWORD');
   const prisma = new PrismaClient();
   try {
-    const user = await prisma.$transaction(async (tx) => {
-      const admin = await tx.user.upsert({
-        where: { email },
-        update: { role: 'ADMIN', password },
-        create: { email, password, fullName, phone, role: 'ADMIN', roles: ['ADMIN'] },
-        select: { id: true, email: true },
-      });
-      await tx.user.updateMany({
-        where: { id: admin.id, NOT: { roles: { has: 'ADMIN' } } },
-        data: { roles: { push: 'ADMIN' } },
-      });
-      return admin;
+    const collision = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { email: { equals: email, mode: 'insensitive' } },
+          ...(phone ? [{ phone: { in: phoneLookupVariants(phone) } }] : []),
+        ],
+      },
+      select: { id: true },
+    });
+    if (collision) throw new Error('Admin email or phone is already in use');
+    const user = await prisma.user.create({
+      data: { email, password, fullName, phone, role: 'ADMIN', roles: ['ADMIN'] },
+      select: { id: true, email: true },
     });
     console.log(`Admin ready: ${user.email} (id ${user.id})`);
   } finally {

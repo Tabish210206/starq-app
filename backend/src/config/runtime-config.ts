@@ -17,6 +17,31 @@ export function trustProxy(env: Environment): 1 | false {
   return env.OTP_TRUST_PROXY_HOPS === '1' ? 1 : false;
 }
 
+const razorpayVariables = ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'] as const;
+
+function validatePayments(env: Environment) {
+  const values = razorpayVariables.map((name) => env[name] ?? '');
+  if (env.PLAY_REVIEW_MODE === 'true') {
+    const configured = razorpayVariables.find((_, index) => values[index] !== '');
+    if (configured) throw new Error(`PLAY_REVIEW_MODE requires ${configured} to be unset`);
+    return;
+  }
+  if (env.NODE_ENV !== 'production' || values.every((value) => value === '')) return;
+
+  const [id, merchantSecret, webhookSecret] = values;
+  const placeholder = /placeholder|^dummy|^your_|^change_me|^choose_a_webhook_secret$|^x+$/i;
+  if (!/^rzp_live_[a-zA-Z0-9]+$/.test(id) || placeholder.test(id.slice(9))) {
+    throw new Error('RAZORPAY_KEY_ID must be a live merchant key');
+  }
+  if (!/^[a-zA-Z0-9]{16,}$/.test(merchantSecret) || placeholder.test(merchantSecret)) {
+    throw new Error('RAZORPAY_KEY_SECRET must be a live merchant secret');
+  }
+  if (webhookSecret.length < 16 || new Set(webhookSecret).size < 8 || /\s/.test(webhookSecret) || placeholder.test(webhookSecret) ||
+      webhookSecret === merchantSecret || webhookSecret === id) {
+    throw new Error('RAZORPAY_WEBHOOK_SECRET must be a separate strong signing secret');
+  }
+}
+
 export function validateEnvironment(env: Environment): Environment {
   if (env.OTP_TRUST_PROXY_HOPS !== undefined && !['0', '1'].includes(env.OTP_TRUST_PROXY_HOPS)) {
     throw new Error('OTP_TRUST_PROXY_HOPS must be 0 (direct) or 1 (one trusted ingress)');
@@ -24,12 +49,7 @@ export function validateEnvironment(env: Environment): Environment {
   if (env.PLAY_REVIEW_MODE !== undefined && !['true', 'false'].includes(env.PLAY_REVIEW_MODE)) {
     throw new Error('PLAY_REVIEW_MODE must be true or false');
   }
-  if (env.PLAY_REVIEW_MODE === 'true') {
-    const keyId = env.RAZORPAY_KEY_ID?.trim();
-    if (keyId && !keyId.startsWith('rzp_test_')) {
-      throw new Error('PLAY_REVIEW_MODE requires RAZORPAY_KEY_ID to be unset or a Razorpay test key');
-    }
-  }
+  validatePayments(env);
   if (env.NODE_ENV !== 'production') return env;
 
   const secret = env.JWT_SECRET?.trim() ?? '';

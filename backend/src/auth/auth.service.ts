@@ -18,6 +18,7 @@ import { LoginDto } from './dto/login.dto';
 import { SocialLoginDto } from './dto/social-login.dto';
 import { OtpLoginDto, SendOtpDto, VerifyOtpDto } from './dto/otp.dto';
 
+import { playReviewAccounts } from './play-review-accounts';
 import { OtpService } from './otp/otp.service';
 import { normalizeIndianPhone, phoneLookupVariants } from './phone.util';
 import {
@@ -389,6 +390,9 @@ export class AuthService {
   }
 
   async deleteAccount(userId: string) {
+    if (process.env.PLAY_REVIEW_MODE === 'true' && playReviewAccounts.some(({ id }) => id === userId)) {
+      throw new ForbiddenException('Play review accounts are kept available for repeat review.');
+    }
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException('User not found');
     

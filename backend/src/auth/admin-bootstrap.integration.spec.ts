@@ -45,10 +45,9 @@ integration('create-admin CLI and admin authorization', () => {
     }
   });
 
-  it.each([false, true])('grants admin access (repair existing account: %s)', async (repair) => {
+  it('grants admin access to a fresh dedicated identity', async () => {
     const email = `test-${randomUUID()}@operator.example`;
     emails.push(email);
-    if (repair) await prisma.user.create({ data: { email, role: 'ADMIN', roles: ['PARTNER'] } });
     const password = randomBytes(24).toString('hex');
     await run(process.execPath, ['-r', 'ts-node/register', 'scripts/create-admin.ts', email], {
       env: { ...process.env, ADMIN_PASSWORD: password },
@@ -59,8 +58,18 @@ integration('create-admin CLI and admin authorization', () => {
     });
     expect(login.status).toBe(201);
     const { accessToken, user } = await login.json();
-    expect(user.roles).toEqual(repair ? ['PARTNER', 'ADMIN'] : ['ADMIN']);
+    expect(user.roles).toEqual(['ADMIN']);
     const stats = await fetch(`${base}/admin/stats`, { headers: { Authorization: `Bearer ${accessToken}` } });
     expect(stats.status).toBe(200);
+  }, 15000);
+
+  it('rejects a matching email without changing the existing identity', async () => {
+    const email = `test-${randomUUID()}@operator.example`;
+    emails.push(email);
+    const existing = await prisma.user.create({ data: { email, roles: ['CUSTOMER', 'PARTNER'] } });
+    await expect(run(process.execPath, ['-r', 'ts-node/register', 'scripts/create-admin.ts', email.toUpperCase()], {
+      env: { ...process.env, ADMIN_PASSWORD: randomBytes(24).toString('hex') },
+    })).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('already in use') });
+    expect(await prisma.user.findUnique({ where: { id: existing.id } })).toEqual(existing);
   }, 15000);
 });

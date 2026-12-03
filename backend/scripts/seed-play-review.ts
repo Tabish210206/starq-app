@@ -1,17 +1,13 @@
-import { PrismaClient, Role } from '@prisma/client';
+import { PrismaClient } from '@prisma/client';
 import { validateEnvironment } from '../src/config/runtime-config';
 import { hashProvisioningPassword } from './provisioning-password';
 
-const accounts = [
-  { id: 'play-review-customer', email: 'customer@review.starq.invalid', fullName: 'Play Review Customer', role: Role.CUSTOMER, roles: [Role.CUSTOMER] },
-  { id: 'play-review-partner', email: 'partner@review.starq.invalid', fullName: 'Play Review Partner', role: Role.PARTNER, roles: [Role.CUSTOMER, Role.PARTNER] },
-  { id: 'play-review-admin', email: 'admin@review.starq.invalid', fullName: 'Play Review Admin', role: Role.ADMIN, roles: [Role.ADMIN] },
-];
+import { playReviewAccounts } from '../src/auth/play-review-accounts';
 
 async function main() {
   if (process.env.PLAY_REVIEW_MODE !== 'true') throw new Error('Set PLAY_REVIEW_MODE=true on an isolated review database');
   validateEnvironment(process.env);
-  const keys = accounts.map(({ role }) => `PLAY_REVIEW_${role}_PASSWORD`);
+  const keys = playReviewAccounts.map(({ role }) => `PLAY_REVIEW_${role}_PASSWORD`);
   if (new Set(keys.map((key) => process.env[key])).size !== keys.length) {
     throw new Error('Set a different password for each Play reviewer account');
   }
@@ -21,16 +17,16 @@ async function main() {
     await prisma.$transaction(async (tx) => {
       // Review admins have global access. Refuse any database with non-fixture users.
       await tx.$executeRaw`LOCK TABLE "User" IN SHARE ROW EXCLUSIVE MODE`;
-      const existing = await tx.user.findMany({ select: { id: true, email: true }, take: accounts.length + 1 });
-      if (existing.some((user) => !accounts.some(({ id, email }) => user.id === id && user.email === email))) {
+      const existing = await tx.user.findMany({ select: { id: true, email: true }, take: playReviewAccounts.length + 1 });
+      if (existing.some((user) => !playReviewAccounts.some(({ id, email }) => user.id === id && user.email === email))) {
         throw new Error('Refusing to seed reviewer admins into a database with other accounts');
       }
-      for (const [index, { id, ...account }] of accounts.entries()) {
+      for (const [index, { id, ...account }] of playReviewAccounts.entries()) {
         const password = passwords[index];
         await tx.user.upsert({ where: { id }, update: { ...account, password }, create: { id, ...account, password } });
       }
 
-      const [customer, partner] = accounts;
+      const [customer, partner] = playReviewAccounts;
       const profile = await tx.partner.upsert({
         where: { userId: partner.id },
         update: {},
@@ -65,7 +61,7 @@ async function main() {
         },
       });
     });
-    console.log(`Play reviewer password login: ${accounts.map(({ email }) => email).join(', ')}`);
+    console.log(`Play reviewer password login: ${playReviewAccounts.map(({ email }) => email).join(', ')}`);
   } finally {
     await prisma.$disconnect();
   }

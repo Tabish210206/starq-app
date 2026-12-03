@@ -2,7 +2,7 @@
 setlocal
 title STARQ - Create Admin
 cd /d "%~dp0backend"
-echo Create (or reset) the STARQ admin login
+echo Create a fresh STARQ admin login
 if not defined ADMIN_PASSWORD (
   echo Set ADMIN_PASSWORD to a unique password with at least 16 characters before running this script.
   pause
