@@ -426,6 +426,7 @@ void main() {
                 'servicePrice': '₹279',
                 'vehicleLabel': 'Honda City',
                 'vehiclePlate': 'DL 01 AB 1234',
+                'date': DateTime.now().toUtc().add(const Duration(days: 1)),
               },
             ),
           ),

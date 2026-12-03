@@ -190,52 +190,6 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> socialLogin(String provider, {String? email, String? fullName}) async {
-    _setLoading(true);
-    _setError(null);
-    _isServerUnavailable = false;
-    try {
-      final isApple = provider.toLowerCase() == 'apple';
-      final safeEmail = email ?? (isApple ? 'apple.user@starq.com' : 'google.user@starq.com');
-      final safeName = fullName ?? (isApple ? 'Apple User' : 'Google User');
-
-      final response = await _apiClient.post(
-        '/auth/social',
-        data: {
-          'provider': provider,
-          'email': safeEmail,
-          'fullName': safeName,
-        },
-      );
-      final token = response.data['accessToken'];
-      await _storageService.saveTokens(accessToken: token);
-      final userData = response.data['user'] is Map<String, dynamic>
-          ? response.data['user']
-          : Map<String, dynamic>.from(response.data['user'] as Map);
-      _currentUser = User.fromJson(userData);
-      await LocalCacheService().setString('cached_user_json', jsonEncode(userData));
-      _setLoading(false);
-      return true;
-    } on NetworkException catch (_) {
-      _isServerUnavailable = true;
-      _setError('Unable to connect to STARQ server. Please verify your connection and try again.');
-      _setLoading(false);
-      return false;
-    } on DioException catch (e) {
-      _setError(e.response?.data['message'] ?? 'Failed to authenticate with $provider');
-      _setLoading(false);
-      return false;
-    } on AppException catch (e) {
-      _setError(e.message);
-      _setLoading(false);
-      return false;
-    } catch (e) {
-      _setError('Failed to authenticate with $provider. Please try again.');
-      _setLoading(false);
-      return false;
-    }
-  }
-
   /// Sends an OTP to [phone]. [purpose] is optionally 'REGISTER' or 'LOGIN'.
   /// When called without purpose (e.g. unified partner/customer sheet), returns bool and sets error state.
   /// When called with purpose (e.g. registration/login screens), returns response map or throws error.

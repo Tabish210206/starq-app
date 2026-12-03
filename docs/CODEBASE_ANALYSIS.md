@@ -492,7 +492,7 @@ dev_dependencies:
 
 ### 30. Android & iOS Native Configuration
 - **Android** (`android/app/src/main/AndroidManifest.xml`):
-  - Application ID: `com.example.starq_app` (needs change to production package name, e.g. `com.starq.customer`).
+  - Application ID: `com.starq.app`.
   - **Permissions missing**:
     - `<uses-permission android:name="android.permission.INTERNET"/>` (Cannot make API calls or load network images!)
     - `<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>`

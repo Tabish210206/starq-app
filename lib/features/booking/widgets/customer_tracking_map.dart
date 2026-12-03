@@ -43,6 +43,7 @@ class _CustomerTrackingMapState extends State<CustomerTrackingMap> {
   Future<void> _fetchPartnerLocation() async {
     try {
       final response = await _apiClient.get('/bookings/${widget.bookingId}/partner-location');
+      if (!mounted) return;
       final data = response.data;
       if (data['available'] == true) {
         setState(() {
@@ -59,7 +60,8 @@ class _CustomerTrackingMapState extends State<CustomerTrackingMap> {
           _statusMessage = data['message'] ?? 'Partner location temporarily unavailable';
         });
       }
-    } catch (e) {
+    } catch (_) {
+      if (!mounted) return;
       setState(() {
         _statusMessage = 'Error fetching location';
       });
