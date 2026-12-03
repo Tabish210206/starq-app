@@ -1,70 +1,47 @@
-import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:starq_app/core/network/api_client.dart';
 
+/// Address search and reverse geocoding through the STARQ API, which calls Google's Geocoding API
+/// with a server-held key. The app never calls a public geocoder directly.
 class GeocodingService {
-  static final GeocodingService _instance = GeocodingService._internal();
+  static final GeocodingService _instance = GeocodingService._internal(null);
   factory GeocodingService() => _instance;
-  GeocodingService._internal();
+  GeocodingService._internal(this._injectedClient);
 
-  final Dio _dio = Dio(
-    BaseOptions(
-      connectTimeout: const Duration(seconds: 8),
-      receiveTimeout: const Duration(seconds: 8),
-      headers: {
-        'User-Agent': 'STARQApp/1.0 (contact@starq.com)',
-        'Accept': 'application/json',
-      },
-    ),
-  );
+  @visibleForTesting
+  GeocodingService.withClient(ApiClient client) : _injectedClient = client;
+
+  final ApiClient? _injectedClient;
+  ApiClient get _api => _injectedClient ?? ApiClient();
+
+  static Map<String, dynamic>? _address(Object? value) {
+    if (value is! Map) return null;
+    final lat = value['latitude'];
+    final lon = value['longitude'];
+    if (lat is! num || lon is! num) return null;
+    String field(String key) => value[key] is String ? value[key] as String : '';
+    return {
+      'label': field('label'),
+      'fullAddress': field('fullAddress'),
+      'street': field('street'),
+      'area': field('area'),
+      'city': field('city'),
+      'state': field('state'),
+      'pincode': field('pincode'),
+      'latitude': lat.toDouble(),
+      'longitude': lon.toDouble(),
+    };
+  }
 
   /// Reverse geocodes coordinates (lat, lon) into a clean, human-readable address.
   Future<Map<String, dynamic>?> reverseGeocode(double lat, double lon) async {
     try {
-      final response = await _dio.get(
-        'https://nominatim.openstreetmap.org/reverse',
-        queryParameters: {
-          'lat': lat,
-          'lon': lon,
-          'format': 'json',
-          'addressdetails': 1,
-        },
-      );
-
-      if (response.statusCode == 200 && response.data is Map) {
-        final data = response.data as Map<String, dynamic>;
-        final address = data['address'] as Map<String, dynamic>? ?? {};
-
-        final road = address['road'] ?? address['street'] ?? address['neighbourhood'] ?? address['suburb'] ?? '';
-        final area = address['suburb'] ?? address['residential'] ?? address['city_district'] ?? '';
-        final city = address['city'] ?? address['town'] ?? address['village'] ?? address['county'] ?? 'Noida';
-        final state = address['state'] ?? 'Uttar Pradesh';
-        final pincode = address['postcode'] ?? '';
-
-        final parts = <String>[];
-        if (road.toString().isNotEmpty) parts.add(road.toString());
-        if (area.toString().isNotEmpty && area.toString() != road.toString()) parts.add(area.toString());
-        if (city.toString().isNotEmpty) parts.add(city.toString());
-        if (state.toString().isNotEmpty) parts.add(state.toString());
-        if (pincode.toString().isNotEmpty) parts.add(pincode.toString());
-
-        final fullAddress = parts.isNotEmpty ? parts.join(', ') : (data['display_name'] ?? 'Detected Location');
-        final label = road.toString().isNotEmpty
-            ? road.toString()
-            : (area.toString().isNotEmpty ? area.toString() : city.toString());
-
-        return {
-          'label': label,
-          'fullAddress': fullAddress,
-          'street': road.toString(),
-          'area': area.toString(),
-          'city': city.toString(),
-          'state': state.toString(),
-          'pincode': pincode.toString(),
-          'latitude': lat,
-          'longitude': lon,
-        };
-      }
+      final response = await _api.get('/geocoding/reverse', queryParameters: {'lat': lat, 'lng': lon});
+      final data = response.data;
+      final found = data is Map ? _address(data['result']) : null;
+      if (found != null) return {...found, 'latitude': lat, 'longitude': lon};
     } catch (_) {
-      // Fallback on network or rate limit
+      // Offline, rate-limited or not configured: keep the GPS fix with a coordinate label.
     }
 
     return {
@@ -86,45 +63,14 @@ class GeocodingService {
     if (q.length < 2) return [];
 
     try {
-      final response = await _dio.get(
-        'https://nominatim.openstreetmap.org/search',
-        queryParameters: {
-          'q': q,
-          'format': 'json',
-          'addressdetails': 1,
-          'countrycodes': 'in',
-          'limit': 6,
-        },
-      );
-
-      if (response.statusCode == 200 && response.data is List) {
-        final list = response.data as List;
-        return list.map((item) {
-          final map = item as Map<String, dynamic>;
-          final addr = map['address'] as Map<String, dynamic>? ?? {};
-
-          final name = map['name'] ?? map['display_name']?.toString().split(',').first ?? q;
-          final city = addr['city'] ?? addr['town'] ?? addr['village'] ?? addr['county'] ?? '';
-          final state = addr['state'] ?? '';
-          final postcode = addr['postcode'] ?? '';
-          final lat = double.tryParse(map['lat']?.toString() ?? '') ?? 0.0;
-          final lon = double.tryParse(map['lon']?.toString() ?? '') ?? 0.0;
-
-          return {
-            'label': name.toString(),
-            'fullAddress': map['display_name'] ?? q,
-            'street': addr['road'] ?? name.toString(),
-            'area': addr['suburb'] ?? addr['neighbourhood'] ?? '',
-            'city': city.toString(),
-            'state': state.toString(),
-            'pincode': postcode.toString(),
-            'latitude': lat,
-            'longitude': lon,
-          };
-        }).toList();
+      final response = await _api.get('/geocoding/search', queryParameters: {'q': q});
+      final data = response.data;
+      final results = data is Map ? data['results'] : null;
+      if (results is List) {
+        return results.map(_address).whereType<Map<String, dynamic>>().toList();
       }
     } catch (_) {
-      // Fallback
+      // Search is optional: the user can still pick the location on the map.
     }
 
     return [];

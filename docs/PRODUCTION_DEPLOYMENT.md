@@ -32,6 +32,7 @@ Scroll down to the **Environment Variables** section. Add the following keys (fi
 | `RAZORPAY_KEY_ID` | `rzp_live_...` | From Razorpay Dashboard -> API Keys. |
 | `RAZORPAY_KEY_SECRET` | *(Your Live Secret)* | From Razorpay Dashboard. |
 | `RAZORPAY_WEBHOOK_SECRET` | *(Your Webhook Secret)* | Ensure this exactly matches what you put in Razorpay. |
+| `GOOGLE_GEOCODING_API_KEY` | *(Server key)* | Google Maps Platform key with only the Geocoding API enabled, restricted to the server's outbound IPs. Powers in-app address search (`/geocoding/*`); without it, search returns nothing and GPS shows coordinates. Not the Android Maps key. |
 | `FIREBASE_PROJECT_ID` | *(Your Firebase ID)* | Required for push notifications. |
 | `FIREBASE_CLIENT_EMAIL` | *(Your Firebase Email)* | From Service Account JSON. |
 | `FIREBASE_PRIVATE_KEY` | *(Your Firebase Private Key)* | Ensure line breaks (`\n`) are preserved properly in Render! |
