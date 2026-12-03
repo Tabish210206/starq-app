@@ -99,15 +99,11 @@ export class PrivateStorageService {
   }
 
   async deletePrivateFile(storedFilename: string): Promise<void> {
-    try {
-      const sanitized = path.basename(storedFilename);
-      const fullPath = path.join(this.storageRoot, sanitized);
-      if (fs.existsSync(fullPath)) {
-        await fs.promises.unlink(fullPath);
-      }
-    } catch (_) {
-      // Non-fatal if already deleted
+    const sanitized = path.basename(storedFilename);
+    if (!sanitized || sanitized === '.' || sanitized === '..') {
+      throw new BadRequestException('Invalid private filename');
     }
+    await fs.promises.rm(path.join(this.storageRoot, sanitized), { force: true });
   }
 
   private extensionFromMime(mime: string): string {

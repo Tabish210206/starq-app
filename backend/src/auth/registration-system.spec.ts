@@ -42,6 +42,12 @@ describe('STARQ Registration & Verification System', () => {
       update: jest.fn(),
       updateMany: jest.fn(),
     },
+    partnerUpload: {
+      create: jest.fn(),
+      findFirst: jest.fn(),
+      deleteMany: jest.fn(),
+    },
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'u1', phone: '9876543210' }]),
     $transaction: jest.fn(async (ops) => {
       if (Array.isArray(ops)) return ops;
       if (typeof ops === 'function') return ops(mockPrisma);
@@ -280,6 +286,9 @@ describe('STARQ Registration & Verification System', () => {
     it('allows application submission using pre-uploaded stored filenames', async () => {
       mockPrisma.user.findUnique.mockResolvedValue({ id: 'u1', phone: '9876543210' });
       mockPrisma.partnerApplication.findUnique.mockResolvedValue(null);
+      mockPrisma.partnerUpload.findFirst.mockImplementation(async ({ where }) =>
+        ({ filename: where.filename }),
+      );
       mockPrisma.partnerApplication.create.mockResolvedValue({
         id: 'app2',
         applicationId: 'STQ-APP-99999',

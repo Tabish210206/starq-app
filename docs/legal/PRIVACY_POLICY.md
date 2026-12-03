@@ -1,36 +1,31 @@
-# PRIVACY POLICY
+# STARQ Privacy Policy
 
-**Effective Date:** [Date]
+**Effective date:** {{LEGAL_EFFECTIVE_DATE}}
+**Publisher and data contact:** {{LEGAL_ENTITY_NAME}}, {{LEGAL_REGISTERED_ADDRESS}}
 
-**NOTE: This policy must be reviewed by a qualified Indian legal professional for compliance with the DPDP Act (2023) and IT Rules.**
+## Information we use
+- Account information: name, email, mobile number, account ID, password hash if you use email/password, and phone verification information.
+- Booking data: service address and pin, vehicle make, model and optional registration plate, booking and payment history, discounts, rewards and referral activity.
+- Partner information: application and contact details, profile photo, Aadhaar or PAN document, verification decision, service availability and job activity.
+- Service and support information: vehicle condition photos, notifications, reviews, and communications or complaints you submit. If push is enabled, device tokens are used to deliver updates.
+- Payments: STARQ records the amount, status and payment or order references. Payment details you enter during checkout are handled by Razorpay and its payment partners; STARQ does not store full card numbers.
 
-## 1. Information We Collect
-- **Account Information:** Name, email, and phone number when you register.
-- **Service Data:** Vehicle details, saved addresses, and booking history.
-- **Payment Data:** We use **Razorpay** to process payments. STARQ does not directly collect, process, or store raw credit/debit card numbers.
-- **Device & App Data:** Firebase Cloud Messaging (FCM) tokens to send you push notifications regarding your booking status.
+## Location and maps
+- Customers can choose a service address manually or use location to put a pin on the map. We do not use the customer device for live service tracking.
+- For partners, STARQ accepts GPS samples during an active, assigned job, including location and, when reported, accuracy, speed and heading. The customer can see the assigned partner’s location during tracking.
+- The app uses Google Maps to show service locations and tracking. Address searches and coordinate lookups are sent to OpenStreetMap’s Nominatim service when you use address lookup.
 
-## 2. Location Tracking
-- **For Partners:** We collect live GPS location data *only* when you have an active, assigned booking. Tracking strictly stops when the booking is completed or cancelled.
-- **For Customers:** We do not track your live location. Location permissions are only used to easily pinpoint your vehicle's address during booking.
+## Uses and recipients
+- STARQ uses this data to verify accounts and partners, provide services and tracking, process and reconcile payments, administer rewards, communicate about bookings, maintain security and respond to complaints.
+- An assigned service partner receives the customer’s booking, contact, vehicle and service location details to deliver the service. An assigned customer sees their partner’s job information and live location when tracking is available.
+- Service providers include {{LEGAL_HOSTING_PROVIDER}} for hosting and storage, Google Maps and OpenStreetMap Nominatim for maps and address lookup, Razorpay for payments and refunds, and {{LEGAL_SMS_PROVIDER}} for SMS verification. Firebase Cloud Messaging is a provider when push notifications are enabled. Your selected email, dialler or WhatsApp app handles support communications you initiate there.
+- We do not sell your personal data. We may provide information when required by law.
 
-## 3. Vehicle Photos
-We may collect photographs of your vehicle before and after the service to document pre-existing damage and verify service quality.
+## Retention and deletion
+- Vehicle service photos are eligible for routine removal after 90 days and are deleted sooner on applicable account deletion. Partner identity documents are kept for application and verification while the account is in use, and erased from active STARQ storage on deletion.
+- Delete your account through [account deletion](delete-account.html). STARQ removes the original profile, credentials, saved addresses and vehicles, reviews and support records, partner applications and private files, tracking samples, rewards data and device tokens. Active bookings, partner jobs and unsettled checkouts need to be resolved first.
+- Necessary service and payment records (booking and transaction references, services, dates, amounts and status) are kept without your original profile, address, registration plate or saved vehicle details for accounting, tax, refund and payment reconciliation: {{LEGAL_FINANCIAL_RETENTION}}.
+- Data may stay in restricted backups until they expire: {{LEGAL_BACKUP_RETENTION}}. Payment providers or other recipients may retain records they are required to keep.
 
-## 4. How We Use Your Data
-- To confirm and assign bookings.
-- To process payments and refunds securely.
-- To send transactional notifications.
-- To resolve disputes and provide customer support.
-
-## 5. Data Sharing and Service Providers
-We do not sell your personal data. We share necessary data only with:
-- **Assigned Partners:** Name, phone number, and address to fulfill the service.
-- **Service Providers:** Razorpay (payments), Firebase (notifications), and our cloud hosting provider.
-
-## 6. Data Retention and Account Deletion
-- You may request account deletion directly through the STARQ app Settings.
-- **Retention:** Upon deletion, your personal profile (name, phone, email) is anonymized. However, we legally retain financial transaction logs and booking histories to comply with Indian tax and accounting laws.
-
-## 7. Your Privacy Rights
-You have the right to access, correct, or request the anonymization of your data. To exercise these rights or file a grievance, please contact our Grievance Officer at [Contact Email].
+## Contact and privacy requests
+For access, correction, deletion or a grievance, contact {{LEGAL_GRIEVANCE_OFFICER}} at [{{LEGAL_GRIEVANCE_EMAIL}}](mailto:{{LEGAL_GRIEVANCE_EMAIL}}) or [STARQ Support](mailto:{{LEGAL_SUPPORT_EMAIL}}). We may need to verify your account before acting on a request.

@@ -27,11 +27,10 @@ const List<Policy> starqPolicies = [
       PolicySection('2. Bookings, pricing & payment', [
         'Prices depend on your vehicle type, selected service and add-ons. The final price is calculated by our server.',
         'Payments are processed securely via Razorpay. A booking is confirmed only after the payment is verified.',
-        'All applicable Indian taxes (GST) are included in the checkout summary.',
       ]),
       PolicySection('3. Availability & delays', [
         'We try to assign a service partner immediately after your booking is confirmed.',
-        'STARQ is not liable for delays caused by extreme weather, traffic or unforeseen partner unavailability. In such cases we offer free rescheduling.',
+        'Availability and timing depend on your location and which partners are available. Contact support for help with delays or changes.',
       ]),
       PolicySection('4. Customer responsibilities', [
         'Provide an accurate location and make sure our partner can legally access the vehicle at the scheduled time.',
@@ -42,10 +41,10 @@ const List<Policy> starqPolicies = [
         'Partners may photograph the vehicle before and after service for quality and dispute resolution.',
       ]),
       PolicySection('6. Complaints & support', [
-        'Report service-quality complaints within 24 hours of service completion (Help & Support → Raise a complaint).',
+        'Report service-quality issues via Help & Support → Raise a complaint.',
       ]),
-      PolicySection('7. Limitation of liability', [
-        'Subject to Indian law, STARQ\'s liability for verified damage caused directly by our cleaning process is limited to the cost of the booked service. Indirect or consequential damages are excluded.',
+      PolicySection('7. Consumer rights', [
+        'Subject to mandatory consumer rights, STARQ is not responsible for damage that was present before the service.',
       ]),
       PolicySection('8. Disputes & changes', [
         'These Terms are governed by the laws of India.',
@@ -65,16 +64,16 @@ const List<Policy> starqPolicies = [
       ]),
       PolicySection('2. Refund processing', [
         'Eligible cancellations for paid bookings are marked "Refund pending" and submitted for administrative review.',
-        'Approved refunds go back to your original payment method via Razorpay, usually within 5–7 business days.',
+        'Our support team reconciles eligible refunds manually. Once issued through Razorpay, a refund goes to the original payment method. Timing depends on the provider and bank.',
       ]),
       PolicySection('3. Failed payments', [
-        'If money is debited but the booking shows as failed, Razorpay automatically reverses it within 3–5 business days.',
+        'If money is debited but the booking shows as failed, contact support with your booking or payment reference so we can verify the transaction.',
       ]),
       PolicySection('4. Rescheduling', [
         'To change your time slot, cancel the booking (if more than 90 minutes remain) and create a new one, or contact support.',
       ]),
       PolicySection('5. Disputes', [
-        'If you disagree with a fee or a refund decision, raise a complaint within 24 hours.',
+        'For cancellation or refund disputes, contact support with the booking reference.',
       ]),
     ],
   ),
@@ -84,10 +83,10 @@ const List<Policy> starqPolicies = [
     summary: 'What data we collect and how we protect it.',
     sections: [
       PolicySection('1. Information we collect', [
-        'Account information: name, email and mobile number.',
-        'Service data: vehicle details, saved addresses and booking history.',
-        'Payments are handled by Razorpay — STARQ never stores your card numbers.',
-        'Device data: notification tokens to send booking updates.',
+        'Account and service data includes your name, email, mobile number, vehicle details, addresses, booking and rewards history.',
+        'We keep payment references, not full card numbers. Payment details entered at checkout are handled by Razorpay.',
+        'Partner applications include contact information, a profile photo and an Aadhaar or PAN file for verification.',
+        'We process reviews, complaints and, where supported, device tokens for booking updates.',
       ]),
       PolicySection('2. Location', [
         'Partners: live GPS is collected only during an active, assigned booking and stops when it ends.',
@@ -101,10 +100,11 @@ const List<Policy> starqPolicies = [
       ]),
       PolicySection('5. Sharing', [
         'We do not sell your data.',
-        'Your assigned partner sees your name, phone number and address. Service providers (Razorpay, Firebase, hosting) get only what they need.',
+        'Assigned partners and customers receive details needed for their booking. Our providers include hosting, Google Maps, OpenStreetMap Nominatim for address lookup, Razorpay and the SMS provider; Firebase is used if push notifications are enabled.',
       ]),
       PolicySection('6. Retention & deletion', [
-        'You can delete your account from Profile → Delete account. Your profile is anonymised; financial records are kept as required by Indian tax law.',
+        'Delete your account in Profile or the partner Account options. Deletion signs you out on all devices and removes your saved addresses, vehicles, support records, reviews, GPS, and partner application files. Required booking and payment records are kept without your profile details.',
+        'Resolve active bookings, jobs and pending payments before deletion. Use the account deletion page linked from the full privacy policy if you cannot use the app.',
       ]),
       PolicySection('7. Your rights', [
         'You can access, correct or request deletion of your data by contacting our Grievance Officer through Help & Support.',

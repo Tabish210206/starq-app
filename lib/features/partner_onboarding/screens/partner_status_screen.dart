@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/widgets/starq_logo.dart';
 import '../../auth/presentation/auth_provider.dart';
+import '../../profile/account_deletion.dart';
 import '../data/partner_application_repository.dart';
 
 class PartnerStatusScreen extends StatefulWidget {
@@ -114,6 +115,7 @@ class _PartnerStatusScreenState extends State<PartnerStatusScreen> {
             icon: const Icon(Icons.refresh, color: Color(0xFF0F172A)),
             onPressed: _loadStatus,
           ),
+          const PartnerAccountMenu(),
         ],
       ),
       body: SafeArea(
