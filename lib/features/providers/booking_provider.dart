@@ -423,9 +423,14 @@ class BookingProvider extends ChangeNotifier {
 
       final prefs = accountId == null ? null : await SharedPreferences.getInstance();
       final cacheKey = 'checkout:$accountId:${jsonEncode(payload)}';
-      final saved = prefs?.getStringList(cacheKey);
+      var saved = prefs?.getStringList(cacheKey);
       if (saved != null && saved.length == 2) {
-        return await retryCheckout(saved[1]);
+        final resumed = await retryCheckout(saved[1]);
+        if (resumed['checkoutState'] != 'closed') return resumed;
+        if (!await prefs!.remove(cacheKey)) {
+          throw const FormatException('Could not save your checkout. Please try again.');
+        }
+        saved = null;
       }
       final random = Random.secure();
       final key = idempotencyKey?.trim() ?? saved?.firstOrNull ??

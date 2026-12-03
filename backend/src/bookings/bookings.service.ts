@@ -10,6 +10,12 @@ import { parseScheduledAt, isPastScheduledTime } from '../common/time.util';
 import { RewardsService } from '../rewards/rewards.service';
 import { lockBooking } from './booking-lock';
 
+const customerPaymentFields = {
+  id: true, bookingId: true, amount: true, amountPaise: true, currency: true, status: true, provider: true,
+  providerOrderId: true, providerPaymentId: true, transactionId: true, capturedAmountPaise: true,
+  reconciliationReason: true, providerRefundId: true, refundedAt: true, createdAt: true, updatedAt: true,
+} satisfies Prisma.PaymentSelect;
+
 @Injectable()
 export class BookingsService {
   constructor(
@@ -177,7 +183,7 @@ export class BookingsService {
         items: { include: { serviceVariant: { include: { service: true } } } },
         addons: { include: { serviceAddon: true } },
         partner: { include: { user: { select: { fullName: true, phone: true } } } },
-        payments: true,
+        payments: { select: customerPaymentFields },
       },
       orderBy: { createdAt: 'desc' }
     });
@@ -195,7 +201,7 @@ export class BookingsService {
         items: { include: { serviceVariant: { include: { service: true } } } },
         addons: { include: { serviceAddon: true } },
         partner: { include: { user: { select: { fullName: true, phone: true } } } },
-        payments: true,
+        payments: { select: customerPaymentFields },
         history: { orderBy: { createdAt: 'asc' } }
       }
     });

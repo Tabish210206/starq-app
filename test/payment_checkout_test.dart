@@ -128,6 +128,32 @@ void main() {
     expect(api.requests, ['/bookings', '/bookings', retryPath]);
   });
 
+  test('a closed saved checkout is rebooked with a fresh key while a review hold keeps resuming', () async {
+    final keys = <Object?>[];
+    var retryState = 'review';
+    final api = CheckoutApi((path, payload) {
+      if (path == retryPath) return {'bookingId': bookingId, 'amountPaise': 29995, 'checkoutState': retryState};
+      final rebooked = {...payable, 'bookingId': 'booking-new'};
+      if (path == '/payments/retry/booking-new') return rebooked;
+      keys.add((payload as Map)['idempotencyKey']);
+      return keys.length == 1 ? payable : rebooked;
+    });
+    final provider = BookingProvider(api);
+    addTearDown(provider.dispose);
+    Future<Map<String, dynamic>?> submit() => provider.createBooking(
+      'address-1', DateTime.utc(2030, 1, 1), serviceId: 'service-1', vehicleId: 'vehicle-1', accountId: 'customer-1',
+    );
+
+    expect(await submit(), containsPair('bookingId', bookingId));
+    expect(await submit(), containsPair('checkoutState', 'review'));
+    retryState = 'closed';
+    expect(await submit(), containsPair('bookingId', 'booking-new'));
+    expect(await submit(), containsPair('bookingId', 'booking-new'));
+    expect(keys, hasLength(2));
+    expect(keys[1], isNot(keys[0]));
+    expect(api.requests, ['/bookings', retryPath, retryPath, '/bookings', '/payments/retry/booking-new']);
+  });
+
   testWidgets('double tap opens once, sends exact paise, and stays busy until server verification', (tester) async {
     final nativeReply = Completer<Object?>();
     final serverReply = Completer<Map<String, dynamic>>();

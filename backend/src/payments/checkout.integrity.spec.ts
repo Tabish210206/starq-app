@@ -165,6 +165,58 @@ suite('Checkout integrity against migrated PostgreSQL', () => {
     expect(orderCreate).toHaveBeenCalledTimes(1);
   });
 
+  it('releases a provider-rejected order create so the same checkout can issue exactly one order', async () => {
+    const input = request();
+    orderCreate.mockRejectedValueOnce({ statusCode: 400, error: { code: 'BAD_REQUEST_ERROR' } });
+    await expect(bookings.create(userId, input)).rejects.toThrow(/could not be started/);
+    const attempt = await prisma.checkoutAttempt.findUniqueOrThrow({ where: { userId_key: { userId, key: input.idempotencyKey } } });
+    expect(await prisma.booking.findUnique({ where: { id: attempt.bookingId } }))
+      .toMatchObject({ orderCreationStartedAt: null, paymentReviewReason: null });
+    await expect(admin.getBookings('payment-review', 500)).resolves
+      .not.toEqual(expect.arrayContaining([expect.objectContaining({ id: attempt.bookingId })]));
+    expect(await bookings.create(userId, input)).toMatchObject({
+      bookingId: attempt.bookingId, orderId: `order_${attempt.bookingId}`, checkoutState: 'payable',
+    });
+    expect(await payments.retryOrder(userId, attempt.bookingId)).toMatchObject({ orderId: `order_${attempt.bookingId}` });
+    expect(orderCreate).toHaveBeenCalledTimes(2);
+    expect((await getBooking(attempt.bookingId)).payments).toHaveLength(1);
+  });
+
+  it('keeps the hold when order creation fails without a provider response', async () => {
+    orderCreate.mockRejectedValueOnce(new TypeError("Cannot read properties of undefined (reading 'status')"));
+    const first = await bookings.create(userId, request());
+    expect(first).toMatchObject({ orderId: null, checkoutState: 'review' });
+    expect(await payments.retryOrder(userId, first.bookingId)).toMatchObject({ orderId: null, checkoutState: 'review' });
+    expect(orderCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('records an additional capture for manual refund without reconfirming the booking', async () => {
+    const first = await bookings.create(userId, request());
+    await webhook(first.orderId);
+    const extra = { ...entity(first.orderId), id: `pay_extra_${first.bookingId.replace(/-/g, '')}` };
+    const capture = () => payments.handleWebhook({ event: 'payment.captured', payload: { payment: { entity: extra } } });
+    await expect(capture()).resolves.toMatchObject({ status: 'reconciliation' });
+    await expect(capture()).resolves.toMatchObject({ status: 'already_processed' });
+    const held = await getBooking(first.bookingId);
+    expect(held).toMatchObject({ status: 'CONFIRMED', paymentReviewReason: null });
+    expect(held.payments).toHaveLength(2);
+    const added = held.payments.find((p) => p.providerPaymentId === extra.id);
+    expect(added).toMatchObject({ status: 'captured', amountPaise: 29995, reconciliationReason: expect.any(String) });
+    expect(await payments.retryOrder(userId, first.bookingId)).toMatchObject({ orderId: null, checkoutState: 'review' });
+    expect(await admin.getBookings('payment-review', 500)).toEqual(expect.arrayContaining([expect.objectContaining({ id: first.bookingId })]));
+
+    const refund = { id: `rfnd_${randomUUID().replace(/-/g, '')}`, payment_id: extra.id, amount: 29995, currency: 'INR', status: 'processed' };
+    fetchRefund.mockResolvedValueOnce(refund);
+    await admin.completeRefund(first.bookingId, added.id, refund.id, otherUserId);
+    const settled = await getBooking(first.bookingId);
+    expect(settled.status).toBe('CONFIRMED');
+    expect(settled.payments.filter((p) => p.status === 'captured')).toMatchObject([{ providerPaymentId: `pay_${first.orderId}` }]);
+    expect(await payments.retryOrder(userId, first.bookingId)).toMatchObject({ checkoutState: 'confirmed' });
+    await expect(admin.getBookings('payment-review', 500)).resolves
+      .not.toEqual(expect.arrayContaining([expect.objectContaining({ id: first.bookingId })]));
+    expect(assign).toHaveBeenCalledTimes(1);
+  });
+
   it('rolls back capture and booking together on a database failure between writes, then accepts replay', async () => {
     const first = await bookings.create(userId, request());
     // Fail the booking advance after the payment update, without mocking Prisma transactions.
@@ -237,7 +289,11 @@ suite('Checkout integrity against migrated PostgreSQL', () => {
       .rejects.toThrow(/already recorded on another payment/);
     const finished = await getBooking(first.bookingId);
     expect(finished.status).toBe('REFUNDED');
-    expect(finished.payments).toMatchObject([{ status: 'refunded', providerRefundId: refund.id, refundedById: otherUserId }]);
+    expect(finished.payments).toMatchObject([{ status: 'refunded', providerRefundId: refund.id }]);
+    expect(finished.payments[0]).not.toHaveProperty('refundedById');
+    expect((await bookings.findAll(userId)).flatMap((b) => b.payments)).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ refundedById: expect.anything() })]));
+    expect(await prisma.payment.findUnique({ where: { id: payment.id } })).toMatchObject({ refundedById: otherUserId });
     expect(finished.history.filter((h) => h.status === 'REFUNDED')).toHaveLength(1);
   });
 });

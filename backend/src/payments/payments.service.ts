@@ -1,4 +1,6 @@
-import { Injectable, BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  Injectable, BadRequestException, ForbiddenException, Logger, NotFoundException, ServiceUnavailableException,
+} from '@nestjs/common';
 import { Booking, BookingStatus, Payment, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AssignmentsService } from '../assignments/assignments.service';
@@ -38,6 +40,11 @@ function providerOrder(value: unknown): ProviderOrder | undefined {
       typeof o.receipt === 'string' && typeof o.status === 'string') {
     return { id: o.id, amount: o.amount, currency: o.currency, receipt: o.receipt, status: o.status };
   }
+}
+
+function rejectedByProvider(error: unknown) {
+  const { statusCode } = record(error);
+  return typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500 && statusCode !== 408;
 }
 
 function canPay(booking: Booking) {
@@ -93,6 +100,7 @@ export class PaymentsService {
       const booking = await tx.booking.findUniqueOrThrow({
         where: { id: bookingId }, include: { payments: true },
       });
+      if (booking.payments.some((p) => p.providerPaymentId === proof.id)) return { status: 'already_processed' as const, booking };
       let payment = orderPayment(booking, proof.orderId);
       if (!payment && recoveredOrder) {
         const amountPaise = Math.round(booking.totalAmount * 100);
@@ -104,12 +112,12 @@ export class PaymentsService {
       if (!payment) throw new NotFoundException('Payment order not found');
 
       if (payment.status === 'captured' || payment.status === 'refunded') {
-        if (payment.providerPaymentId === proof.id) return { status: 'already_processed' as const, booking };
-        // Do not overwrite the charge/refund reference already recorded for the order.
-        await tx.booking.update({
-          where: { id: booking.id },
-          data: { paymentReviewReason: `Unexpected additional capture ${proof.id} on order ${proof.orderId}` },
-        });
+        await tx.payment.create({ data: {
+          bookingId, amount: proof.amount / 100, amountPaise: proof.amount, currency: proof.currency,
+          status: 'captured', provider: 'razorpay', providerOrderId: proof.orderId,
+          providerPaymentId: proof.id, transactionId: proof.id, capturedAmountPaise: proof.amount,
+          reconciliationReason: `Additional capture on order ${proof.orderId}`,
+        } });
         return { status: 'reconciliation' as const, booking };
       }
 
@@ -336,8 +344,12 @@ export class PaymentsService {
         }
         if (candidates.length === 1) order = candidates[0];
       }
-    } catch {
+    } catch (error) {
       this.logger.warn(`Could not verify Razorpay order for booking ${bookingId}`);
+      if (create && rejectedByProvider(error)) {
+        await this.releaseOrderReservation(bookingId);
+        throw new ServiceUnavailableException('Payment could not be started. Please try again.');
+      }
       if (!knownIds.size) await this.flagUnboundOrder(bookingId);
       return this.checkoutSnapshot(userId, bookingId);
     }
@@ -394,6 +406,19 @@ export class PaymentsService {
       }
     }
     return this.checkoutSnapshot(userId, bookingId, mayPay ? recovered.id : undefined);
+  }
+
+  private releaseOrderReservation(bookingId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await lockBooking(tx, bookingId);
+      await tx.booking.updateMany({
+        where: { id: bookingId, payments: { none: {} }, paymentReviewReason: uncertainOrder },
+        data: { paymentReviewReason: null },
+      });
+      await tx.booking.updateMany({
+        where: { id: bookingId, payments: { none: {} } }, data: { orderCreationStartedAt: null },
+      });
+    });
   }
 
   private flagUnboundOrder(bookingId: string) {
