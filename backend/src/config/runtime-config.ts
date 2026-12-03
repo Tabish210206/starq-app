@@ -19,11 +19,32 @@ export function trustProxy(env: Environment): 1 | false {
 
 const razorpayVariables = ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'] as const;
 
+// True when the sequence mostly repeats itself at some shift: repeated blocks, and (applied to the
+// byte-to-byte deltas) counting runs such as 00 01 02 … or a repeated ascending block. For random
+// keys a shifted match has probability 1/256 per byte, so a half-matching shift never happens by chance.
+function hasShortPeriod(values: number[]): boolean {
+  for (let shift = 1; shift <= values.length / 2; shift++) {
+    let matches = 0;
+    for (let i = shift; i < values.length; i++) if (values[i] === values[i - shift]) matches++;
+    if (matches * 2 >= values.length - shift) return true;
+  }
+  return false;
+}
+
+function looksGenerated(bytes: Uint8Array): boolean {
+  const values = [...bytes];
+  const deltas = values.slice(1).map((value, i) => (value - values[i] + 256) % 256);
+  return !hasShortPeriod(values) && !hasShortPeriod(deltas);
+}
+
+// Format and structure only: startup cannot prove randomness, so docs/DEPLOY.md requires generating
+// every key with `openssl rand -hex 32` (or the platform's generator).
 function hasRandomKeyFormat(secret: string): boolean {
   const key = /^(?:[a-f0-9]{2}){32,}$/i.test(secret)
     ? Buffer.from(secret, 'hex')
     : /^[A-Za-z0-9+/_-]+={0,2}$/.test(secret) ? Buffer.from(secret, 'base64') : undefined;
-  return !!key && key.length >= 32 && new Set(key).size >= 16;
+  return !!key && key.length >= 32 && new Set(key).size >= 16 &&
+    looksGenerated(key) && looksGenerated(Buffer.from(secret.toLowerCase()));
 }
 
 export function playReviewUpstream(env: Environment) {
@@ -47,14 +68,6 @@ export function playReviewUpstream(env: Environment) {
   return { origin: url.origin, secret };
 }
 
-function isPredictableSequence(value: string): boolean {
-  const normalized = value.toLowerCase();
-  return ['0123456789', 'abcdefghijklmnopqrstuvwxyz', 'abcdef0123456789', '0123456789abcdef']
-    .some((sequence) => [sequence, [...sequence].reverse().join('')].some((order) =>
-      normalized.length >= 16 && order.repeat(Math.ceil(normalized.length / order.length) + 1).includes(normalized),
-    ));
-}
-
 function validatePayments(env: Environment) {
   const values = razorpayVariables.map((name) => env[name] ?? '');
   if (env.PLAY_REVIEW_MODE === 'true') {
@@ -73,7 +86,7 @@ function validatePayments(env: Environment) {
     throw new Error('RAZORPAY_KEY_SECRET must be a live merchant secret');
   }
   if (!/^([0-9a-f]{2}){32,}$/i.test(webhookSecret) || !hasRandomKeyFormat(webhookSecret) ||
-      isPredictableSequence(webhookSecret) || placeholder.test(webhookSecret) ||
+      placeholder.test(webhookSecret) ||
       webhookSecret === merchantSecret || webhookSecret === id) {
     throw new Error('RAZORPAY_WEBHOOK_SECRET must be a separate strong signing secret');
   }

@@ -111,7 +111,7 @@ describe('Play review routing across disposable HTTP services', () => {
   }
 
   async function login(role: string) {
-    const response = await request(publicBase, '/auth/login', 'POST', { email: `${role}@review.starq.invalid`, password });
+    const response = await request(publicBase, '/auth/login', 'POST', { email: `${role}@review.starq.test`, password });
     expect(response.status).toBe(201);
     return response.json();
   }
@@ -124,7 +124,7 @@ describe('Play review routing across disposable HTTP services', () => {
   });
 
   it('verifies fixture credentials and keeps the three roles isolated', async () => {
-    const denied = await request(publicBase, '/auth/login', 'POST', { email: 'admin@review.starq.invalid', password: 'wrong-password' });
+    const denied = await request(publicBase, '/auth/login', 'POST', { email: 'admin@review.starq.test', password: 'wrong-password' });
     expect(denied.status).toBe(401);
     for (const [role, path] of [['customer', '/bookings'], ['partner', '/partners/bookings'], ['admin', '/admin/stats']]) {
       const session = await login(role);

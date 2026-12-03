@@ -77,6 +77,43 @@ describe('production environment validation', () => {
     expect(() => validateEnvironment({ ...routing, PLAY_REVIEW_JWT_SECRET: '' })).toThrow('PLAY_REVIEW_JWT_SECRET');
   });
 
+  const counting = Buffer.from([...Array(32).keys()]);
+  const block = randomBytes(16);
+  const nearlyRepeated = Buffer.concat([block, block]);
+  nearlyRepeated[31] ^= 0xff;
+  const predictableKeys: Array<[string, string]> = [
+    ['a repeated 00..0f block', Buffer.concat([counting.subarray(0, 16), counting.subarray(0, 16)]).toString('hex')],
+    ['an ascending 00..1f run', counting.toString('hex')],
+    ['a descending run', Buffer.from(counting).reverse().toString('hex')],
+    ['a stepped run', Buffer.from(counting.map((b) => b * 7)).toString('hex')],
+    ['a repeated random block', block.toString('hex').repeat(2)],
+    ['a nearly repeated random block', nearlyRepeated.toString('hex')],
+    ['a repeated block in base64', block.toString('base64').replace(/=+$/, '').repeat(3)],
+    ['an ascending hex text', '0123456789abcdef'.repeat(4)],
+  ];
+  const routing = {
+    ...production, PLAY_REVIEW_ORIGIN: 'https://reviews.example.com', PLAY_REVIEW_JWT_SECRET: randomBytes(32).toString('hex'),
+  };
+  const callers: Array<[string, Record<string, string | undefined>]> = [
+    ['JWT_SECRET', production], ['PLAY_REVIEW_JWT_SECRET', routing], ['RAZORPAY_WEBHOOK_SECRET', paid],
+  ];
+
+  describe.each(callers)('%s', (key, base) => {
+    it.each(predictableKeys)('rejects %s', (_, value) => {
+      expect(() => validateEnvironment({ ...base, [key]: value })).toThrow(key);
+    });
+
+    it('accepts generated keys', () => {
+      const encodings: BufferEncoding[] = key === 'RAZORPAY_WEBHOOK_SECRET' ? ['hex'] : ['hex', 'base64'];
+      for (let i = 0; i < 500; i++) {
+        for (const encoding of encodings) {
+          const config = { ...base, [key]: randomBytes(32 + (i % 3) * 16).toString(encoding) };
+          expect(validateEnvironment(config)).toEqual(config);
+        }
+      }
+    });
+  });
+
   it('requires every Razorpay credential to be unset in review mode', () => {
     const review = { ...production, FAST2SMS_API_KEY: '', PLAY_REVIEW_MODE: 'true' };
     expect(validateEnvironment(review)).toEqual(review);

@@ -33,7 +33,7 @@ The readiness URL is `/api/v1/health`: HTTP 200 means the process can query Post
 | `OTP_TRUST_PROXY_HOPS` | Required in production (outside review mode); the Blueprint prompts for it and the API refuses to boot without it. `0`: use the socket address. `1`: trust the nearest proxy to append the real client IP to `X-Forwarded-For`. Set `1` only after the ingress check under **Owner actions** confirms exactly one appending trusted hop and no alternate direct route to the API. If every request reaches the API from a shared edge address, the twenty-per-IP hourly cap applies to all clients together. |
 | `SECURE_DOCS_DIR` | Absolute directory on the mounted disk: `/var/data/starq-private` in this Blueprint. Never serve it as static content. |
 | `CORS_ORIGIN` | Optional comma-separated HTTPS origins for browser clients. Leave unset for the native app alone. |
-| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Set all three to enable paid production checkout. Use owner-managed live merchant keys and a separate webhook signing secret generated with `openssl rand -hex 32`. Startup checks the encoding and rejects known weak values. Generating the secret securely remains an owner action. Leave all three empty to start public production with payments unavailable. Use test credentials only in non-production staging. Deliver `payment.captured`, `payment.failed` and `order.paid` to `/api/v1/payments/webhook`. |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Set all three to enable paid production checkout. Use owner-managed live merchant keys and a separate webhook signing secret generated with `openssl rand -hex 32`. Startup checks the encoding and rejects placeholders and structurally predictable keys (repeated blocks, counting runs); it cannot prove randomness, so generating every secret securely remains an owner action. Leave all three empty to start public production with payments unavailable. Use test credentials only in non-production staging. Deliver `payment.captured`, `payment.failed` and `order.paid` to `/api/v1/payments/webhook`. |
 | `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Optional Firebase service account configuration. Omit all three unless client delivery is wired and tested. Literal `\n` in the private key is supported. |
 | `PARTNER_SCHEDULING_BUFFER_MINUTES`, `REVIEW_REWARD_POINTS` | Optional business overrides. Defaults: 30 minutes, 10 points. |
 | `DISABLE_PHOTO_RETENTION_CLEANUP` | Leave unset/false to run photo cleanup. |
@@ -68,9 +68,9 @@ The seed refuses databases containing other accounts and reuses the same account
 
 Test the exact release artifact from an external network:
 
-- `customer@review.starq.invalid`: choose email/password on Sign In; open **Bookings** to see the sample completed wash.
-- `partner@review.starq.invalid`: sign in the same way. If the app opens in Customer Mode, open **Profile → Switch to Partner Mode**. Open job history to inspect the sample assigned partner booking. Repeat after switching to Customer Mode and signing out to verify the next reviewer can recover the walkthrough.
-- `admin@review.starq.invalid`: sign in the same way; open **Overview** or **Bookings**. The completed example is synthetic and paid nothing.
+- `customer@review.starq.test`: choose email/password on Sign In; open **Bookings** to see the sample completed wash.
+- `partner@review.starq.test`: sign in the same way. If the app opens in Customer Mode, open **Profile → Switch to Partner Mode**. Open job history to inspect the sample assigned partner booking. Repeat after switching to Customer Mode and signing out to verify the next reviewer can recover the walkthrough.
+- `admin@review.starq.test`: sign in the same way; open **Overview** or **Bookings**. The completed example is synthetic and paid nothing.
 
 Before public submission, verify ordinary signup and OTP still use the public service, all three reviewer logins reach their isolated fixtures, and review tokens are rejected by production authentication. Confirm review sessions cannot start checkout, mutate admin records, or delete fixture identities. Share the verified steps and credentials privately in Play Console **App access** and keep access location-independent while review is active. Rotate the passwords and keys when review ends.
 
