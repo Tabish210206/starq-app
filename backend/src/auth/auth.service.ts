@@ -328,7 +328,7 @@ export class AuthService {
       throw new BadRequestException('Social sign-in is not available yet. Please use mobile OTP or email.');
     }
     const existingSocial = await this.prisma.user.findUnique({ where: { email: dto.email } });
-    if (existingSocial && existingSocial.role !== 'CUSTOMER') {
+    if (existingSocial && (existingSocial.deletedAt || existingSocial.role !== 'CUSTOMER')) {
       throw new UnauthorizedException('Use your staff credentials to sign in');
     }
     let user = await this.prisma.user.findUnique({ where: { email: dto.email } });
@@ -368,6 +368,7 @@ export class AuthService {
     if (!user) {
       throw new InternalServerErrorException('User is required to generate tokens');
     }
+    if (user.deletedAt) throw new UnauthorizedException();
     const roles: string[] = Array.isArray(user.roles) && user.roles.length > 0
       ? user.roles
       : [user.role || 'CUSTOMER'];
@@ -396,29 +397,5 @@ export class AuthService {
       accessToken: this.jwtService.sign(payload),
       user: responseUser,
     };
-  }
-
-  async deleteAccount(userId: string) {
-    if (process.env.PLAY_REVIEW_MODE === 'true' && playReviewAccounts.some(({ id }) => id === userId)) {
-      throw new ForbiddenException('Play review accounts are kept available for repeat review.');
-    }
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user) throw new NotFoundException('User not found');
-    
-    const anonymizedString = `del_${Date.now()}_${userId.substring(0, 5)}`;
-    
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        email: `${anonymizedString}@deleted.starq.app`,
-        phone: anonymizedString.substring(0, 15),
-        fullName: 'Deleted User',
-        password: '', 
-      }
-    });
-
-    await this.prisma.deviceToken.deleteMany({ where: { userId } });
-
-    return { success: true, message: 'Account deleted successfully. Financial records retained per legal requirements.' };
   }
 }

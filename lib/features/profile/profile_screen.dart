@@ -7,6 +7,7 @@ import 'package:starq_app/core/widgets/bottom_nav_bar.dart';
 import 'package:starq_app/app/theme/app_theme.dart';
 import 'package:starq_app/features/auth/presentation/auth_provider.dart';
 import 'package:starq_app/features/providers/rewards_provider.dart';
+import 'account_deletion.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -219,32 +220,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           return;
                         }
                         if (action == 'delete_account') {
-                          final confirm = await showDialog(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              title: const Text('Delete Account'),
-                              content: const Text(
-                                  'Are you sure you want to delete your account? This action cannot be undone. Financial records will be retained as required by law.'),
-                              actions: [
-                                TextButton(
-                                    onPressed: () => ctx.pop(false),
-                                    child: const Text('Cancel')),
-                                TextButton(
-                                    onPressed: () => ctx.pop(true),
-                                    child: const Text('Delete',
-                                        style: TextStyle(color: Colors.red))),
-                              ],
-                            ),
+                          await confirmAccountDeletion(
+                            context,
+                            onDeleted: rewardsProvider.clear,
                           );
-                          if (confirm == true) {
-                            final success = await authProvider.deleteAccount();
-                            if (success && context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                      content: Text('Account deleted')));
-                              context.go('/onboarding');
-                            }
-                          }
                           return;
                         }
                         final route = item['route'] as String?;

@@ -28,7 +28,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         partnerApplication: { select: { id: true, applicationId: true, status: true } },
       },
     });
-    if (!user) throw new UnauthorizedException();
+    if (!user || user.deletedAt) throw new UnauthorizedException();
     const effectiveRoles = user.roles && user.roles.length > 0 ? user.roles : [user.role];
     return {
       id: user.id,

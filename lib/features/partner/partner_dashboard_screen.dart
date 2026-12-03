@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:starq_app/app/theme/app_theme.dart';
 import 'package:starq_app/core/widgets/starq_logo.dart';
 import 'package:starq_app/features/auth/presentation/auth_provider.dart';
+import 'package:starq_app/features/profile/account_deletion.dart';
 import 'package:starq_app/features/providers/partner_provider.dart';
 
 /// Service-partner app: schedule calendar, active job workflow, vehicle photo verification, ratings & history.
@@ -95,6 +96,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
               icon: const Icon(Icons.refresh),
               onPressed: provider.isLoading ? null : () => provider.refreshAll(),
             ),
+            PartnerAccountMenu(onDeleted: provider.clear),
             IconButton(tooltip: 'Log out', icon: const Icon(Icons.logout), onPressed: _logout),
           ],
           bottom: TabBar(

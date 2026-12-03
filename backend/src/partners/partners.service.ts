@@ -7,6 +7,12 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { PrivateStorageService } from '../storage/private-storage.service';
 import { withoutPaymentMetadata } from '../bookings/booking-payment-view';
 import { ApplyPartnerDto } from './dto/apply-partner.dto';
+import { lockAccount } from '../auth/account-deletion.service';
+
+const partnerDocumentMimes = {
+  photo: ['image/jpeg', 'image/png'],
+  'id-proof': ['image/jpeg', 'image/png', 'application/pdf'],
+};
 
 
 // The status-guarded update fails when a cancellation or reassignment committed after the job was read.
@@ -81,7 +87,9 @@ export class PartnersService {
     await this.prisma.$transaction([
       this.prisma.booking.update({ where: { id: booking.id, partnerId: partner.id, status: booking.status }, data: { status: 'ASSIGNMENT_PENDING', partnerId: null } }),
       this.prisma.partner.update({ where: { id: partner.id }, data: { status: 'AVAILABLE' } }),
-      this.prisma.bookingStatusHistory.create({ data: { bookingId: booking.id, status: 'ASSIGNMENT_PENDING', notes: note } }),
+      this.prisma.bookingStatusHistory.create({
+        data: { bookingId: booking.id, status: 'ASSIGNMENT_PENDING', notes: note, actorUserId: userId },
+      }),
     ]).catch(staleJob);
     const admins = await this.prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } });
     for (const a of admins) {
@@ -301,31 +309,32 @@ export class PartnersService {
     if (!file || !file.buffer || file.buffer.length === 0) {
       throw new BadRequestException('No file selected or uploaded file is empty');
     }
-    if (!this.storageService) {
+    if (documentType !== 'photo' && documentType !== 'id-proof') {
+      throw new BadRequestException('Choose a profile photo or identity document');
+    }
+    const storage = this.storageService;
+    if (!storage) {
       throw new BadRequestException('Storage service not initialized');
     }
-
-    const allowedMimes =
-      documentType === 'photo'
-        ? ['image/jpeg', 'image/png']
-        : ['image/jpeg', 'image/png', 'application/pdf'];
-
-    const saved = await this.storageService.savePrivateFile(
-      file.buffer,
-      file.originalname,
-      file.mimetype,
-      allowedMimes,
-      5 * 1024 * 1024,
-    );
-
-    return {
-      success: true,
-      documentType,
-      storedFilename: saved.storedFilename,
-      originalName: saved.originalName,
-      sizeBytes: saved.sizeBytes,
-      mimeType: saved.mimeType,
-    };
+    let filename: string | undefined;
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const user = await lockAccount(tx, userId);
+        if (!user || user.deletedAt) throw new NotFoundException('User not found');
+        const saved = await storage.savePrivateFile(
+          file.buffer, file.originalname, file.mimetype, partnerDocumentMimes[documentType], 5 * 1024 * 1024,
+        );
+        filename = saved.storedFilename;
+        await tx.partnerUpload.create({ data: { filename, userId, kind: documentType } });
+        return {
+          success: true, documentType, storedFilename: filename, originalName: saved.originalName,
+          sizeBytes: saved.sizeBytes, mimeType: saved.mimeType,
+        };
+      });
+    } catch (error) {
+      if (filename) await storage.deletePrivateFile(filename);
+      throw error;
+    }
   }
 
   async applyPartner(
@@ -334,95 +343,75 @@ export class PartnersService {
     profilePhotoFile?: { buffer: Buffer; originalname: string; mimetype: string },
     idDocumentFile?: { buffer: Buffer; originalname: string; mimetype: string },
   ) {
-    if (!this.storageService) {
+    const storage = this.storageService;
+    if (!storage) {
       throw new BadRequestException('Storage service not initialized');
     }
+    const newFiles: string[] = [];
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const user = await lockAccount(tx, userId);
+        if (!user || user.deletedAt) throw new NotFoundException('User not found');
+        const existing = await tx.partnerApplication.findUnique({ where: { userId } });
+        if (existing?.status === 'APPROVED') {
+          throw new BadRequestException('Your partner application is already approved');
+        }
 
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user) throw new NotFoundException('User not found');
-
-    const existingApplication = await this.prisma.partnerApplication.findUnique({
-      where: { userId },
-    });
-
-    if (existingApplication && existingApplication.status === 'APPROVED') {
-      throw new BadRequestException('Your partner application is already approved');
-    }
-
-    let savedPhoto: { storedFilename: string; originalName: string; mimeType: string };
-    if (profilePhotoFile) {
-      savedPhoto = await this.storageService.savePrivateFile(
-        profilePhotoFile.buffer,
-        profilePhotoFile.originalname,
-        profilePhotoFile.mimetype,
-        ['image/jpeg', 'image/png'],
-      );
-    } else if (dto.profilePhotoPath) {
-      this.storageService.getPrivateFilePath(dto.profilePhotoPath);
-      savedPhoto = { storedFilename: dto.profilePhotoPath, originalName: dto.profilePhotoPath, mimeType: 'image/jpeg' };
-    } else {
-      throw new BadRequestException('Profile photo is required');
-    }
-
-    let savedDoc: { storedFilename: string; originalName: string; mimeType: string };
-    if (idDocumentFile) {
-      savedDoc = await this.storageService.savePrivateFile(
-        idDocumentFile.buffer,
-        idDocumentFile.originalname,
-        idDocumentFile.mimetype,
-        ['image/jpeg', 'image/png', 'application/pdf'],
-      );
-    } else if (dto.idDocumentPath) {
-      this.storageService.getPrivateFilePath(dto.idDocumentPath);
-      savedDoc = { storedFilename: dto.idDocumentPath, originalName: dto.idDocumentPath, mimeType: 'application/pdf' };
-    } else {
-      throw new BadRequestException('Identity document (Aadhaar or PAN) is required');
-    }
-
-    const applicationId =
-      existingApplication?.applicationId ||
-      `STQ-APP-${Math.floor(10000 + Math.random() * 90000)}`;
-
-    if (existingApplication) {
-      await this.storageService.deletePrivateFile(existingApplication.profilePhotoPath);
-      await this.storageService.deletePrivateFile(existingApplication.idDocumentPath);
-
-      return this.prisma.partnerApplication.update({
-        where: { userId },
-        data: {
+        const resolveFile = async (
+          kind: keyof typeof partnerDocumentMimes,
+          file: typeof profilePhotoFile,
+          filename: string | undefined,
+          existingFilename: string | undefined,
+        ) => {
+          if (file) {
+            const saved = await storage.savePrivateFile(
+              file.buffer, file.originalname, file.mimetype, partnerDocumentMimes[kind],
+            );
+            newFiles.push(saved.storedFilename);
+            return saved.storedFilename;
+          }
+          if (!filename) {
+            throw new BadRequestException(kind === 'photo' ? 'Profile photo is required' : 'Identity document (Aadhaar or PAN) is required');
+          }
+          const staged = filename === existingFilename ||
+            await tx.partnerUpload.findFirst({ where: { filename, userId, kind }, select: { filename: true } });
+          if (!staged) throw new BadRequestException('Upload this document again before applying.');
+          storage.getPrivateFilePath(filename);
+          return filename;
+        };
+        const profilePhotoPath = await resolveFile('photo', profilePhotoFile, dto.profilePhotoPath, existing?.profilePhotoPath);
+        const idDocumentPath = await resolveFile('id-proof', idDocumentFile, dto.idDocumentPath, existing?.idDocumentPath);
+        const details = {
           fullName: dto.fullName.trim(),
           email: dto.email.trim().toLowerCase(),
           phone: user.phone || '',
           address: dto.address.trim(),
           city: dto.city.trim(),
           pinCode: dto.pinCode.trim(),
-          profilePhotoPath: savedPhoto.storedFilename,
+          profilePhotoPath,
           idDocumentType: dto.idDocumentType,
-          idDocumentPath: savedDoc.storedFilename,
-          status: 'PENDING_VERIFICATION',
-          rejectionReason: null,
-          reviewedAt: null,
-          reviewedById: null,
-        },
-      });
-    }
+          idDocumentPath,
+        };
+        if (!existing) {
+          return tx.partnerApplication.create({
+            data: { ...details, userId, applicationId: `STQ-APP-${Math.floor(10000 + Math.random() * 90000)}` },
+          });
+        }
 
-    return this.prisma.partnerApplication.create({
-      data: {
-        applicationId,
-        userId,
-        fullName: dto.fullName.trim(),
-        email: dto.email.trim().toLowerCase(),
-        phone: user.phone || '',
-        address: dto.address.trim(),
-        city: dto.city.trim(),
-        pinCode: dto.pinCode.trim(),
-        profilePhotoPath: savedPhoto.storedFilename,
-        idDocumentType: dto.idDocumentType,
-        idDocumentPath: savedDoc.storedFilename,
-        status: 'PENDING_VERIFICATION',
-      },
-    });
+        const application = await tx.partnerApplication.update({
+          where: { userId },
+          data: { ...details, status: 'PENDING_VERIFICATION', rejectionReason: null, reviewedAt: null, reviewedById: null },
+        });
+        const replaced = [existing.profilePhotoPath, existing.idDocumentPath]
+          .filter(filename => filename !== profilePhotoPath && filename !== idDocumentPath);
+        await tx.partnerUpload.deleteMany({ where: { userId, filename: { in: replaced } } });
+        for (const filename of replaced) await storage.deletePrivateFile(filename);
+        return application;
+      });
+    } catch (error) {
+      for (const filename of newFiles) await storage.deletePrivateFile(filename);
+      throw error;
+    }
   }
 
   async getApplicationStatus(userId: string) {
@@ -535,13 +524,29 @@ export class PartnersService {
     const isoCapture = capturedAt && !isNaN(Date.parse(capturedAt)) ? new Date(capturedAt).toISOString() : new Date().toISOString();
     const noteContent = `${prefix}:${savedPhoto.storedFilename}|hash:${photoHash}|capturedAt:${isoCapture}`;
 
-    await this.prisma.bookingStatusHistory.create({
-      data: {
-        bookingId: booking.id,
-        status: booking.status,
-        notes: noteContent,
-      },
-    });
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const user = await lockAccount(tx, userId);
+        if (!user || user.deletedAt) throw new NotFoundException('User not found');
+        const [current] = await tx.$queryRaw<{ id: string }[]>`
+          SELECT "id" FROM "Booking"
+          WHERE "id" = ${booking.id} AND "userId" = ${booking.userId} AND "partnerId" = ${partner.id}
+          FOR UPDATE
+        `;
+        if (!current) throw new NotFoundException('Booking not found or not assigned to you');
+        await tx.bookingStatusHistory.create({
+          data: {
+            bookingId: booking.id,
+            status: booking.status,
+            notes: noteContent,
+            actorUserId: userId,
+          },
+        });
+      });
+    } catch (error) {
+      await this.storageService.deletePrivateFile(savedPhoto.storedFilename);
+      throw error;
+    }
 
     const updatedPhotos = await this.prisma.bookingStatusHistory.findMany({
       where: {

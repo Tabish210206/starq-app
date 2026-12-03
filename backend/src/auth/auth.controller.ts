@@ -7,10 +7,15 @@ import { OtpLoginDto, SendOtpDto, VerifyOtpDto } from './dto/otp.dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
 import { generateRandomReferralCode } from '../rewards/referral-code.util';
+import { AccountDeletionService } from './account-deletion.service';
 
 @Controller('auth')
 export class AuthController {
-  constructor(private authService: AuthService, private prisma: PrismaService) {}
+  constructor(
+    private authService: AuthService,
+    private prisma: PrismaService,
+    private accountDeletion: AccountDeletionService,
+  ) {}
 
   @Post('register')
   register(@Body() dto: RegisterDto) {
@@ -91,7 +96,7 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Delete('me')
   async deleteAccount(@Request() req) {
-    return this.authService.deleteAccount(req.user.id);
+    return this.accountDeletion.deleteAccount(req.user.id);
   }
 }
 

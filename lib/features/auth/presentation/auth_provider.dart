@@ -428,12 +428,12 @@ class AuthProvider extends ChangeNotifier {
       return true;
     } on DioException catch (e) {
       _setError(e.response?.data['message'] ?? 'Failed to delete account');
-      _setLoading(false);
       return false;
     } catch (e) {
       _setError(e.toString());
-      _setLoading(false);
       return false;
+    } finally {
+      _setLoading(false);
     }
   }
 

@@ -1,20 +1,17 @@
-# CANCELLATION, REFUND & RESCHEDULING POLICY
+# STARQ Cancellation and Refund Policy
 
-## 1. Customer Cancellations
-- **Before Partner Assignment:** You may cancel your booking without any penalty if a partner has not yet been assigned to your service. 
-- **After Partner Assignment:** Cancellations made after a partner is officially en route may be subject to a nominal cancellation fee to compensate our partners for their fuel and time.
-- **During Service:** Once the status is marked as `SERVICE_STARTED`, the booking cannot be cancelled via the app.
+**Effective date:** {{LEGAL_EFFECTIVE_DATE}}
+**Publisher:** {{LEGAL_ENTITY_NAME}}
 
-## 2. Refund Processing
-- We process payments via Razorpay.
-- **Refund Eligibility:** If you cancel an eligible booking, the transaction is marked as `REFUND_PENDING` in our systems for manual reconciliation by our operations team to ensure accuracy.
-- **Timelines:** Once approved, actual refunds are routed back to your original payment method via Razorpay. Standard bank timelines apply (typically 5-7 business days). We do not guarantee instant refunds.
+## Customer cancellations
+You can cancel an eligible booking in the app only when **more than 90 minutes** remain before the scheduled start. The app does not allow cancellation at exactly 90 minutes or less, after service has started, or when the booking is already closed or being refunded. If you need help when the app cannot cancel, contact support.
 
-## 3. Failed Payments
-If money is debited from your account but the STARQ app marks the booking as failed, Razorpay's auto-refund mechanism will reverse the transaction within 3-5 business days.
+## Paid bookings and refunds
+An eligible cancellation with a captured payment is marked **Refund pending**. Our operations team checks the booking and payment, reconciles the cancellation, and issues the refund manually through Razorpay. Cancelling does not itself send a refund. A booking without a captured payment is marked cancelled rather than queued for a refund.
+When issued, a refund is sent back to the original payment method. Timing depends on manual reconciliation, Razorpay, and your bank or payment provider. STARQ does not promise an automatic reversal or a fixed bank processing time.
 
-## 4. Rescheduling
-If you wish to change your service time, please cancel the existing booking (if eligible for free cancellation) and create a new one.
+## A debit with a failed booking
+Contact [STARQ Support](mailto:{{LEGAL_SUPPORT_EMAIL}}) with your booking or transaction reference if you were debited but the booking is failed or unconfirmed. Do not send card numbers, bank credentials or one-time codes.
 
-## 5. Dispute Resolution
-If you disagree with a cancellation fee or a denied refund, please contact our Support Team within 24 hours at [Contact Details].
+## Changing the time or disputing a refund
+To choose a new time, cancel the original booking if eligible and book again. For service changes, refund updates or disputes, [email STARQ Support](mailto:{{LEGAL_SUPPORT_EMAIL}}) or call {{LEGAL_SUPPORT_PHONE}} with your booking reference.

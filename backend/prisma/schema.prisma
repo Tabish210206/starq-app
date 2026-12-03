@@ -62,6 +62,7 @@ model User {
   referralCode String?   @unique
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
 
   vehicles             Vehicle[]
   addresses            Address[]
@@ -77,6 +78,8 @@ model User {
   partnerApplication   PartnerApplication?
   reviewedApplications PartnerApplication[] @relation("AdminReviewedApplications")
   complaints           Complaint[]
+  partnerUploads       PartnerUpload[]
+  authoredBookingNotes BookingStatusHistory[]
 }
 
 model VehicleType {
@@ -314,8 +317,12 @@ model BookingStatusHistory {
   status    BookingStatus
   notes     String?
   createdAt DateTime      @default(now())
+  actorUserId String?
 
   booking Booking @relation(fields: [bookingId], references: [id])
+  actor   User?   @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([actorUserId])
 }
 
 model Payment {
@@ -374,16 +381,16 @@ model PointsLedger {
 
 model Referral {
   id                  String         @id @default(uuid())
-  referrerId          String
+  referrerId          String?
   refereeId           String         @unique
-  referralCode        String
+  referralCode        String?
   status              ReferralStatus @default(PENDING)
   qualifyingBookingId String?        @unique
   rewardedAt          DateTime?
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @default(now()) @updatedAt
 
-  referrer          User     @relation("UserReferrer", fields: [referrerId], references: [id])
+  referrer          User?    @relation("UserReferrer", fields: [referrerId], references: [id], onDelete: Restrict)
   referee           User     @relation("UserReferee", fields: [refereeId], references: [id])
   qualifyingBooking Booking? @relation(fields: [qualifyingBookingId], references: [id], onDelete: SetNull)
 
@@ -468,3 +475,11 @@ model PartnerApplication {
   @@index([userId])
 }
 
+model PartnerUpload {
+  filename String @id
+  kind     String
+  userId   String
+  user     User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId])
+}
