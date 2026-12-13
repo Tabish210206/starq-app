@@ -4,6 +4,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
+import { join } from 'path';
 import { playReviewRouting } from './auth/play-review-routing';
 import { trustProxy } from './config/runtime-config';
 
@@ -12,6 +13,9 @@ async function bootstrap() {
   
   app.setGlobalPrefix('api/v1');
   app.set('trust proxy', trustProxy(process.env));
+
+  // Public legal pages (privacy policy, account deletion) linked from the Play Store listing: /legal/*.html
+  app.useStaticAssets(join(__dirname, '..', 'public', 'legal'), { prefix: '/legal/' });
   
   // Security Headers
   app.use(helmet());

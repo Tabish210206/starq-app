@@ -11,6 +11,7 @@ import { OtpService } from './otp/otp.service';
 import { Fast2SmsOtpProvider } from './otp/providers/fast2sms.provider';
 import { Msg91OtpProvider } from './otp/providers/msg91.provider';
 import { DevMockOtpProvider } from './otp/providers/dev-mock.provider';
+import { DiOtpProvider } from './otp/providers/diotp.provider';
 import { AccountDeletionService } from './account-deletion.service';
 
 @Module({
@@ -37,6 +38,7 @@ import { AccountDeletionService } from './account-deletion.service';
     Fast2SmsOtpProvider,
     Msg91OtpProvider,
     DevMockOtpProvider,
+    DiOtpProvider,
   ],
   exports: [AuthService, OtpService],
 })

@@ -8,7 +8,8 @@ export function jwtSecret(configured?: string): string {
   return configured?.trim() || localJwtSecret;
 }
 
-export function smsProvider(env: Environment): 'FAST2SMS' | 'MSG91' | undefined {
+export function smsProvider(env: Environment): 'DIOTP' | 'FAST2SMS' | 'MSG91' | undefined {
+  if (env.DIOTP_API_KEY?.trim()) return 'DIOTP';
   if (env.FAST2SMS_API_KEY?.trim()) return 'FAST2SMS';
   if (env.MSG91_AUTH_KEY?.trim() && env.MSG91_TEMPLATE_ID?.trim()) return 'MSG91';
 }
@@ -116,7 +117,7 @@ export function validateEnvironment(env: Environment): Environment {
     }
   }
   if (env.PLAY_REVIEW_MODE !== 'true' && !smsProvider(env)) {
-    throw new Error('Configure FAST2SMS_API_KEY or both MSG91_AUTH_KEY and MSG91_TEMPLATE_ID in production');
+    throw new Error('Configure DIOTP_API_KEY, FAST2SMS_API_KEY or both MSG91_AUTH_KEY and MSG91_TEMPLATE_ID in production');
   }
   if (env.PLAY_REVIEW_MODE !== 'true' && env.OTP_TRUST_PROXY_HOPS === undefined) {
     throw new Error('Set OTP_TRUST_PROXY_HOPS in production after verifying the ingress topology (see docs/DEPLOY.md)');

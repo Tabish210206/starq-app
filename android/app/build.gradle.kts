@@ -55,6 +55,7 @@ val validateReleaseInputs = tasks.register("validateReleaseInputs") {
             "GOOGLE_MAPS_API_KEY" to Regex("""AIza[A-Za-z0-9_-]{35}"""),
             "RAZORPAY_KEY_ID" to Regex("""(?:rzp_(?:live|test)_[A-Za-z0-9]+)?"""),
             "APP_ENV" to Regex("production"),
+            "GOOGLE_SERVER_CLIENT_ID" to Regex("""[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com"""),
         )
         val seen = mutableSetOf<String>()
         var apiUrl = ""

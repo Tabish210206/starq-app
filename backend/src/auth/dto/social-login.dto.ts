@@ -5,12 +5,18 @@ export class SocialLoginDto {
   @IsNotEmpty()
   provider: string;
 
+  // Google ID token from the app's Google Sign-In; identity is taken from it, not from email/fullName.
+  @IsString()
+  @IsOptional()
+  idToken?: string;
+
   @IsEmail()
-  email: string;
+  @IsOptional()
+  email?: string;
 
   @IsString()
-  @IsNotEmpty()
-  fullName: string;
+  @IsOptional()
+  fullName?: string;
 
   @IsString()
   @IsOptional()

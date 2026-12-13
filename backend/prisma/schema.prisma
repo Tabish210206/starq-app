@@ -408,6 +408,7 @@ model OtpCode {
   phone      String
   purpose    OtpPurpose
   codeHash   String
+  providerRequestId String?
   ipHash     String?
   attempts   Int        @default(0)
   expiresAt  DateTime

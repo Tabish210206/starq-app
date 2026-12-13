@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:dio/dio.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import '../../../core/config/env_config.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/storage/secure_storage_service.dart';
 import '../../../core/storage/local_cache_service.dart';
@@ -185,6 +187,65 @@ class AuthProvider extends ChangeNotifier {
       return false;
     } catch (e) {
       _setError('An unexpected error occurred. Please try again.');
+      _setLoading(false);
+      return false;
+    }
+  }
+
+  static Future<void>? _googleInit;
+
+  Future<bool> socialLogin(String provider, {String? email, String? fullName}) async {
+    _setLoading(true);
+    _setError(null);
+    _isServerUnavailable = false;
+    try {
+      if (provider.toLowerCase() != 'google') {
+        throw AppException('Only Google sign-in is supported.');
+      }
+      _googleInit ??= GoogleSignIn.instance.initialize(
+        serverClientId: EnvConfig.googleServerClientId,
+      );
+      await _googleInit;
+      final account = await GoogleSignIn.instance.authenticate();
+      final idToken = account.authentication.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        throw AppException('Google did not return a sign-in token. Please try again.');
+      }
+
+      final response = await _apiClient.post(
+        '/auth/social',
+        data: {'provider': 'google', 'idToken': idToken},
+      );
+      final token = response.data['accessToken'];
+      await _storageService.saveTokens(accessToken: token);
+      final userData = response.data['user'] is Map<String, dynamic>
+          ? response.data['user']
+          : Map<String, dynamic>.from(response.data['user'] as Map);
+      _currentUser = User.fromJson(userData);
+      await LocalCacheService().setString('cached_user_json', jsonEncode(userData));
+      _setLoading(false);
+      return true;
+    } on GoogleSignInException catch (e) {
+      _setError(e.code == GoogleSignInExceptionCode.canceled
+          ? 'Google sign-in was cancelled.'
+          : 'Google sign-in failed. Please try again.');
+      _setLoading(false);
+      return false;
+    } on NetworkException catch (_) {
+      _isServerUnavailable = true;
+      _setError('Unable to connect to STARQ server. Please verify your connection and try again.');
+      _setLoading(false);
+      return false;
+    } on DioException catch (e) {
+      _setError(e.response?.data['message'] ?? 'Failed to authenticate with $provider');
+      _setLoading(false);
+      return false;
+    } on AppException catch (e) {
+      _setError(e.message);
+      _setLoading(false);
+      return false;
+    } catch (e) {
+      _setError('Failed to authenticate with $provider. Please try again.');
       _setLoading(false);
       return false;
     }
@@ -392,6 +453,11 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    if (_googleInit != null) {
+      try {
+        await GoogleSignIn.instance.signOut();
+      } catch (_) {}
+    }
     final uid = _currentUser?.id;
     await _storageService.clearAll();
     await LocalCacheService().remove('cached_user_json');

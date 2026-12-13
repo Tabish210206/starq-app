@@ -3,9 +3,11 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:starq_app/core/utils/validators.dart';
+import 'package:starq_app/core/widgets/google_logo.dart';
 import 'package:starq_app/features/auth/presentation/auth_provider.dart';
 import 'package:starq_app/features/auth/widgets/auth_text_field.dart';
 import 'package:starq_app/features/auth/widgets/phone_otp_sheet.dart';
+import 'package:starq_app/features/auth/widgets/social_sign_in_button.dart';
 
 class SignInScreen extends StatefulWidget {
   const SignInScreen({super.key});
@@ -52,6 +54,19 @@ class _SignInScreenState extends State<SignInScreen> {
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(authProvider.error ?? 'Login failed')),
+      );
+    }
+  }
+
+  void _handleGoogle() async {
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final success = await authProvider.socialLogin('google');
+    if (!mounted) return;
+    if (success) {
+      context.go('/home');
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(authProvider.error ?? 'Authentication failed')),
       );
     }
   }
@@ -331,6 +346,35 @@ class _SignInScreenState extends State<SignInScreen> {
                           ),
                         ),
                         const SizedBox(height: 16),
+
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Divider(color: Color(0xFFE2E8F0), thickness: 1),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              child: Text(
+                                'or continue with',
+                                style: GoogleFonts.inter(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w400,
+                                  color: const Color(0xFF64748B),
+                                ),
+                              ),
+                            ),
+                            const Expanded(
+                              child: Divider(color: Color(0xFFE2E8F0), thickness: 1),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        SocialSignInButton(
+                          icon: const GoogleLogo(size: 20),
+                          label: 'Continue with Google',
+                          onTap: _handleGoogle,
+                        ),
+                        const SizedBox(height: 18),
 
                         // Footer (14ΓÇô15 sp)
                         Center(

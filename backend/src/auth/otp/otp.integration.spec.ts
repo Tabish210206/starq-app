@@ -2,6 +2,7 @@ import { OtpPurpose } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OtpService } from './otp.service';
 import { DevMockOtpProvider } from './providers/dev-mock.provider';
+import { DiOtpProvider } from './providers/diotp.provider';
 import { Fast2SmsOtpProvider } from './providers/fast2sms.provider';
 import { Msg91OtpProvider } from './providers/msg91.provider';
 
@@ -23,7 +24,7 @@ integration('OTP delivery and durable challenges', () => {
     await prisma.otpCode.deleteMany({ where: { phone: { startsWith: '90000000' } } });
     jest.replaceProperty(process, 'env', {
       ...process.env, NODE_ENV: 'production', PLAY_REVIEW_MODE: 'false',
-      FAST2SMS_API_KEY: 'local-sms-fixture', MSG91_AUTH_KEY: '', MSG91_TEMPLATE_ID: '',
+      DIOTP_API_KEY: '', FAST2SMS_API_KEY: 'local-sms-fixture', MSG91_AUTH_KEY: '', MSG91_TEMPLATE_ID: '',
     });
     send = jest.spyOn(global, 'fetch').mockImplementation(async () => Response.json({ return: true }));
   });
@@ -37,7 +38,7 @@ integration('OTP delivery and durable challenges', () => {
   });
 
   function service() {
-    return new OtpService(new Fast2SmsOtpProvider(), new Msg91OtpProvider(), new DevMockOtpProvider(), prisma);
+    return new OtpService(new Fast2SmsOtpProvider(), new Msg91OtpProvider(), new DevMockOtpProvider(), prisma, new DiOtpProvider());
   }
 
   function dispatchedCode() {
@@ -138,5 +139,36 @@ integration('OTP delivery and durable challenges', () => {
     expect(delivery.hostname).toBe('control.msg91.com');
     expect(delivery.searchParams.get('template_id')).toBe('review-template');
     expect(delivery.searchParams.get('otp')).toMatch(/^\d{6}$/);
+  });
+
+  it('persists a DiOTP challenge for six-digit verification across service instances', async () => {
+    process.env.DIOTP_API_KEY = 'local-diotp-fixture';
+    const requestId = 'diotp-integration-challenge';
+    send.mockImplementationOnce(async () => Response.json({
+      request_id: requestId,
+      expires_at: new Date(Date.now() + 300_000).toISOString(),
+    })).mockImplementationOnce(async () => Response.json({
+      error: { code: 'invalid_code' },
+    }, { status: 400 })).mockImplementationOnce(async () => Response.json({
+      request_id: requestId, verified: true,
+    }));
+
+    const result = await service().send(phone, REGISTER, ip);
+    expect(result).toMatchObject({ success: true, resendIn: 30 });
+    expect(result).not.toHaveProperty('devOtp');
+    expect(send).toHaveBeenNthCalledWith(1, 'https://api-diotp.diorbit.com/v1/otp/send', expect.objectContaining({
+      body: JSON.stringify({ to: phone, country_code: 91, channel: 'sms', digits: 6, purpose: 'signup' }),
+    }));
+    const session = await prisma.otpCode.findFirstOrThrow({ where: { phone, purpose: REGISTER } });
+    expect(session.providerRequestId).toBe(requestId);
+
+    await expect(service().verify(phone, LOGIN, '012345')).rejects.toMatchObject({ status: 400 });
+    await expect(service().verify(phone, REGISTER, '000000')).rejects.toMatchObject({ status: 400 });
+    await expect(service().verify(phone, REGISTER, '012345')).resolves.toBeUndefined();
+    expect(send).toHaveBeenNthCalledWith(3, 'https://api-diotp.diorbit.com/v1/otp/verify', expect.objectContaining({
+      body: JSON.stringify({ request_id: requestId, code: '012345' }),
+    }));
+    await expect(service().verify(phone, REGISTER, '012345')).rejects.toMatchObject({ status: 400 });
+    expect(send).toHaveBeenCalledTimes(3);
   });
 });

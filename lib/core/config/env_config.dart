@@ -42,6 +42,12 @@ class EnvConfig {
   static String get googleMapsApiKey =>
       dotenv.env['GOOGLE_MAPS_API_KEY'] ?? '';
 
+  /// OAuth Web client ID; Google issues the ID token for this audience and the backend checks it.
+  static String? get googleServerClientId {
+    final id = dotenv.env['GOOGLE_SERVER_CLIENT_ID'];
+    return (id == null || id.isEmpty) ? null : id;
+  }
+
   static String get appEnv => dotenv.env['APP_ENV'] ?? 'development';
 
   static bool get isDev => appEnv == 'development';

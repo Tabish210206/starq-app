@@ -363,4 +363,64 @@ describe('AuthService', () => {
       expect(result.user.referralCode).toMatch(/^STARQ[A-Z0-9]{3,8}$/);
     });
   });
+
+  describe('socialLogin (google)', () => {
+    const realFetch = global.fetch;
+    const tokenClaims = (overrides: Record<string, any> = {}) => ({
+      iss: 'https://accounts.google.com',
+      aud: 'web-client.apps.googleusercontent.com',
+      exp: String(Math.floor(Date.now() / 1000) + 600),
+      email: 'Driver@Gmail.com',
+      email_verified: 'true',
+      name: 'Driver One',
+      ...overrides,
+    });
+    const mockTokenInfo = (claims: Record<string, any>, ok = true) => {
+      global.fetch = jest.fn().mockResolvedValue({ ok, status: ok ? 200 : 400, json: async () => claims }) as any;
+    };
+
+    beforeEach(() => {
+      process.env.GOOGLE_OAUTH_CLIENT_IDS = 'web-client.apps.googleusercontent.com';
+    });
+    afterEach(() => {
+      global.fetch = realFetch;
+      delete process.env.GOOGLE_OAUTH_CLIENT_IDS;
+    });
+
+    it('creates a customer from the verified token, ignoring client-sent email', async () => {
+      mockTokenInfo(tokenClaims());
+      mockPrisma.user.findUnique.mockResolvedValue(null);
+      mockPrisma.user.create.mockImplementation(async ({ data }) => ({ id: 'u1', role: 'CUSTOMER', ...data }));
+
+      const result = await service.socialLogin({
+        provider: 'google',
+        idToken: 'tok',
+        email: 'attacker@evil.com',
+      } as any);
+
+      expect(mockPrisma.user.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ email: 'driver@gmail.com', fullName: 'Driver One' }) }),
+      );
+      expect(result.accessToken).toBeDefined();
+    });
+
+    it('rejects a token issued for another client', async () => {
+      mockTokenInfo(tokenClaims({ aud: 'someone-else' }));
+      await expect(service.socialLogin({ provider: 'google', idToken: 'tok' } as any)).rejects.toThrow(UnauthorizedException);
+      expect(mockPrisma.user.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unverified email or a token Google refuses', async () => {
+      mockTokenInfo(tokenClaims({ email_verified: 'false' }));
+      await expect(service.socialLogin({ provider: 'google', idToken: 'tok' } as any)).rejects.toThrow(UnauthorizedException);
+      mockTokenInfo({}, false);
+      await expect(service.socialLogin({ provider: 'google', idToken: 'tok' } as any)).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('blocks staff accounts from Google sign-in', async () => {
+      mockTokenInfo(tokenClaims());
+      mockPrisma.user.findUnique.mockResolvedValue({ id: 'a1', email: 'driver@gmail.com', role: 'ADMIN' });
+      await expect(service.socialLogin({ provider: 'google', idToken: 'tok' } as any)).rejects.toThrow(UnauthorizedException);
+    });
+  });
 });
