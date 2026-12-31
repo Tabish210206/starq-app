@@ -16,10 +16,11 @@ describe('AssignmentsService', () => {
           useValue: {
             booking: { 
               findUnique: jest.fn(),
+              findMany: jest.fn().mockResolvedValue([]),
               update: jest.fn()
             },
             partner: {
-              findFirst: jest.fn(),
+              findMany: jest.fn(),
               updateMany: jest.fn().mockResolvedValue({ count: 1 }),
             },
             bookingStatusHistory: {
@@ -41,8 +42,8 @@ describe('AssignmentsService', () => {
   });
 
   it('should transition to ASSIGNMENT_PENDING if no partner is available', async () => {
-    jest.spyOn(prisma.booking, 'findUnique').mockResolvedValue({ id: 'b1', status: 'CONFIRMED' } as any);
-    jest.spyOn(prisma.partner, 'findFirst').mockResolvedValue(null);
+    jest.spyOn(prisma.booking, 'findUnique').mockResolvedValue({ id: 'b1', status: 'CONFIRMED', scheduledAt: new Date(Date.now() + 3_600_000) } as any);
+    jest.spyOn(prisma.partner, 'findMany').mockResolvedValue([]);
 
     await service.autoAssign('b1');
 
@@ -53,8 +54,8 @@ describe('AssignmentsService', () => {
   });
 
   it('should assign a partner and transition to PARTNER_ASSIGNED', async () => {
-    jest.spyOn(prisma.booking, 'findUnique').mockResolvedValue({ id: 'b1', status: 'CONFIRMED' } as any);
-    jest.spyOn(prisma.partner, 'findFirst').mockResolvedValue({ id: 'p1' } as any);
+    jest.spyOn(prisma.booking, 'findUnique').mockResolvedValue({ id: 'b1', status: 'CONFIRMED', scheduledAt: new Date(Date.now() + 3_600_000) } as any);
+    jest.spyOn(prisma.partner, 'findMany').mockResolvedValue([{ id: 'p1' }] as any);
 
     await service.autoAssign('b1');
 

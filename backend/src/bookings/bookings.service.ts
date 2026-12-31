@@ -1,17 +1,22 @@
-import { Injectable, BadRequestException, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
 import { CheckoutAttempt, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { PricingService } from '../pricing/pricing.service';
 import { CheckoutSnapshot, PaymentsService } from '../payments/payments.service';
+import { notifyCustomer, notifyPartner } from '../notifications/booking-events';
+import { releasePartner } from '../assignments/scheduling';
 import { NotificationsService } from '../notifications/notifications.service';
 import { parseScheduledAt, isPastScheduledTime } from '../common/time.util';
 import { RewardsService } from '../rewards/rewards.service';
 import { lockBooking } from './booking-lock';
 
-import { paymentUnderReview, withoutPaymentMetadata } from './booking-payment-view';
+import { paymentUnderReview, receiptView, withoutPaymentMetadata } from './booking-payment-view';
 
-const customerPaymentFields = { status: true, reconciliationReason: true } satisfies Prisma.PaymentSelect;
+const customerPaymentFields = {
+  id: true, status: true, reconciliationReason: true, amountPaise: true, capturedAmountPaise: true,
+  providerPaymentId: true, createdAt: true, refundedAt: true,
+} satisfies Prisma.PaymentSelect;
 const draftDetails = {
   vehicle: { select: { id: true, make: true, model: true, licensePlate: true } },
   address: { select: { id: true, line1: true, line2: true, city: true } },
@@ -19,7 +24,8 @@ const draftDetails = {
   addons: { select: { serviceAddon: { select: { id: true, name: true } } } },
 } satisfies Prisma.BookingInclude;
 
-function customerBooking<T extends Parameters<typeof paymentUnderReview>[0] & {
+function customerBooking<T extends Omit<Parameters<typeof paymentUnderReview>[0], 'payments'> & {
+  payments: Parameters<typeof receiptView>[0][];
   orderCreationStartedAt: Date | null;
 }>(booking: T) {
   const { payments, ...view } = withoutPaymentMetadata(booking);
@@ -27,11 +33,14 @@ function customerBooking<T extends Parameters<typeof paymentUnderReview>[0] & {
     ...view,
     paymentUnderReview: paymentUnderReview(booking),
     hasProcessedRefund: payments.some((payment) => payment.status === 'refunded'),
+    receipts: payments.filter((p) => ['captured', 'refunded'].includes(p.status)).map((p) => receiptView(p, booking.status)),
   };
 }
 
 @Injectable()
 export class BookingsService {
+  private readonly logger = new Logger(BookingsService.name);
+
   constructor(
     private prisma: PrismaService,
     private pricingService: PricingService,
@@ -307,7 +316,8 @@ export class BookingsService {
         : `Service is currently ${booking.status.replace(/_/g, ' ')}. Live GPS is not active.`;
     } else {
       loc = await this.prisma.partnerLocation.findFirst({
-        where: { partnerId: booking.partnerId },
+        // Only fixes sent for this job: the partner may still be at another customer's address.
+        where: { partnerId: booking.partnerId, bookingId: booking.id },
         orderBy: { recordedAt: 'desc' },
       });
 
@@ -368,7 +378,7 @@ export class BookingsService {
    * Transaction-safe: updates status, frees partner slot, and notifies parties.
    */
   async cancelCustomerBooking(userId: string, bookingId: string, reason?: string) {
-    return this.prisma.$transaction(async (tx) => {
+    const { booking, status, eventId, refundPaise } = await this.prisma.$transaction(async (tx) => {
       await lockBooking(tx, bookingId);
       const booking = await tx.booking.findUnique({
         where: { id: bookingId },
@@ -387,6 +397,7 @@ export class BookingsService {
         'SERVICE_STARTED',
         'SERVICE_IN_PROGRESS',
         'SERVICE_COMPLETED',
+        'CUSTOMER_FEEDBACK_PENDING',
         'COMPLETED',
         'CANCELLED',
         'REFUND_PENDING',
@@ -406,15 +417,15 @@ export class BookingsService {
         );
       }
 
-      const hasSuccessfulPayment = booking.payments.some((p) => p.status === 'captured');
-      const newStatus = hasSuccessfulPayment ? 'REFUND_PENDING' : 'CANCELLED';
+      const captured = booking.payments.filter((p) => p.status === 'captured');
+      const newStatus = captured.length ? 'REFUND_PENDING' : 'CANCELLED';
 
       await tx.booking.update({
         where: { id: booking.id },
         data: { status: newStatus },
       });
 
-      await tx.bookingStatusHistory.create({
+      const event = await tx.bookingStatusHistory.create({
         data: {
           bookingId: booking.id,
           status: newStatus,
@@ -422,46 +433,28 @@ export class BookingsService {
         },
       });
 
-      if (booking.partnerId) {
-        await tx.partner.update({
-          where: { id: booking.partnerId },
-          data: { status: 'AVAILABLE' },
-        });
-      }
-
-      const orderNumber = booking.id.length >= 8 ? `STQ-${booking.id.substring(0, 8).toUpperCase()}` : `STQ-${booking.id.toUpperCase()}`;
-
-      if (this.notificationsService) {
-        await this.notificationsService
-          .sendNotification(
-            booking.userId,
-            'Booking Cancelled',
-            `Your booking #${orderNumber} has been ${newStatus.replace('_', ' ').toLowerCase()}.`,
-            newStatus,
-            booking.id,
-          )
-          .catch(() => undefined);
-
-        if (booking.partner && booking.partner.userId) {
-          await this.notificationsService
-            .sendNotification(
-              booking.partner.userId,
-              'Job Cancelled',
-              `An assigned job for #${orderNumber} was cancelled by the customer.`,
-              'BOOKING_CANCELLED',
-              booking.id,
-            )
-            .catch(() => undefined);
-        }
-      }
+      if (booking.partnerId) await releasePartner(tx, booking.partnerId, booking.id);
 
       return {
-        success: true,
-        message: 'Booking cancelled successfully',
-        status: newStatus,
-        bookingId: booking.id,
-        orderNumber,
+        booking, status: newStatus as 'REFUND_PENDING' | 'CANCELLED', eventId: event?.id ?? newStatus,
+        refundPaise: captured.reduce((sum, p) => sum + (p.capturedAmountPaise ?? p.amountPaise ?? 0), 0),
       };
     });
+
+    await this.rewardsService?.refundBookingPoints(booking.userId, booking.id)
+      .catch((error: unknown) => this.logger.warn(`Points were not returned for booking ${booking.id}: ${error}`));
+    await notifyCustomer(this.notificationsService, booking,
+      status === 'REFUND_PENDING' ? { type: status, eventId, amountPaise: refundPaise } : { type: status, eventId });
+    if (booking.partner?.userId) {
+      await notifyPartner(this.notificationsService, booking.partner.userId, booking, 'JOB_CANCELLED', eventId);
+    }
+
+    return {
+      success: true,
+      message: 'Booking cancelled successfully',
+      status,
+      bookingId: booking.id,
+      orderNumber: `STQ-${booking.id.substring(0, 8).toUpperCase()}`,
+    };
   }
 }

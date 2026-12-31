@@ -5,12 +5,13 @@ import { Booking, BookingStatus, Payment, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AssignmentsService } from '../assignments/assignments.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { bookingNumber, notifyAdmins, notifyCustomer, rupees, slotText } from '../notifications/booking-events';
 import { RewardsService } from '../rewards/rewards.service';
 import * as crypto from 'crypto';
 import { mockPaymentsAllowed, razorpayClient, razorpayKeys } from './razorpay.config';
 import { isPastScheduledTime } from '../common/time.util';
 import { lockBooking } from '../bookings/booking-lock';
-import { unpaidStatuses, paymentUnderReview } from '../bookings/booking-payment-view';
+import { unpaidStatuses, paymentUnderReview, receiptView } from '../bookings/booking-payment-view';
 
 const nonServiceStatuses: BookingStatus[] = ['DRAFT', 'CANCELLED', 'REFUND_PENDING', 'REFUNDED'];
 const uncertainOrder = 'Razorpay order creation requires reconciliation by booking receipt';
@@ -91,6 +92,26 @@ export class PaymentsService {
     };
   }
 
+  /** Every payment attempt the customer made, newest first, with a status they can read. */
+  async history(userId: string) {
+    const payments = await this.prisma.payment.findMany({
+      where: { booking: { userId } },
+      include: { booking: { select: {
+        id: true, status: true, scheduledAt: true,
+        items: { select: { serviceVariant: { select: { service: { select: { name: true } } } } } },
+      } } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    return payments.map((p) => ({
+      ...receiptView(p, p.booking.status),
+      bookingId: p.booking.id,
+      bookingNumber: bookingNumber(p.booking.id),
+      serviceName: p.booking.items[0]?.serviceVariant.service.name ?? 'Wash service',
+      scheduledAt: p.booking.scheduledAt,
+    }));
+  }
+
   verifySignature(body: string | Buffer, signature: string): boolean {
     const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
     if (!secret || secret.startsWith('YOUR_') || secret.startsWith('your_')) {
@@ -122,7 +143,12 @@ export class PaymentsService {
           });
           return { status: 'reconciliation' as const, booking };
         }
-        return { status: 'already_processed' as const, booking };
+        // The provider redelivers for a day. Repeat the notices then, in case the first request died after
+        // committing the capture; their once-only keys keep a normal replay silent.
+        const notify = replay.status === 'captured' && !replay.reconciliationReason &&
+          ['CONFIRMED', 'ASSIGNMENT_PENDING', 'PARTNER_ASSIGNED'].includes(booking.status) &&
+          Date.now() - new Date(replay.updatedAt).getTime() < 24 * 3_600_000;
+        return { status: 'already_processed' as const, booking, notify };
       }
       let payment = orderPayment(booking, proof.orderId);
       if (!payment && recoveredOrder) {
@@ -182,11 +208,24 @@ export class PaymentsService {
     });
 
     const { booking, status } = outcome;
-    if (status === 'reconciliation') this.logger.warn(`Capture needs reconciliation for booking ${booking.id}`);
+    const amountPaise = proof.amount;
+    if (status === 'reconciliation') {
+      this.logger.warn(`Capture needs reconciliation for booking ${booking.id}`);
+      if (proof.status === 'captured') {
+        await notifyCustomer(this.notificationsService, booking, { type: 'PAYMENT_REVIEW', paymentId: proof.id, amountPaise });
+      }
+      await notifyAdmins(this.prisma, this.notificationsService, 'Payment needs review',
+        `${rupees(amountPaise)} was captured for ${bookingNumber(booking.id)} but does not match an open booking. Refund or resolve it.`,
+        'ADMIN_PAYMENT_REVIEW', booking.id, proof.id);
+    }
+    if (status === 'success' || ('notify' in outcome && outcome.notify)) {
+      await notifyCustomer(this.notificationsService, booking, { type: 'PAYMENT_RECEIVED', paymentId: proof.id, amountPaise });
+      await notifyCustomer(this.notificationsService, booking, { type: 'CONFIRMED' });
+      await notifyAdmins(this.prisma, this.notificationsService, 'New paid booking',
+        `${bookingNumber(booking.id)} for ${slotText(booking.scheduledAt)} is paid (${rupees(amountPaise)}). Check that a partner is assigned.`,
+        'ADMIN_NEW_BOOKING', booking.id, 'once');
+    }
     if (status === 'success') {
-      await this.notificationsService.sendNotification(
-        booking.userId, 'Payment Successful', 'Your booking is confirmed.', 'CONFIRMED', booking.id,
-      ).catch((error: unknown) => this.logger.warn(`Notification failed for ${booking.id}: ${error}`));
       this.assignments.autoAssign(booking.id)
         .catch((error: unknown) => this.logger.warn(`Auto-assign failed for ${booking.id}: ${error}`));
       await this.rewardsService.awardReferralRewardIfEligible(booking.id)

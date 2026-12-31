@@ -66,6 +66,12 @@ export function isPastScheduledTime(scheduledDate: Date, nowMs: number = Date.no
   return scheduledDate.getTime() <= nowMs;
 }
 
+/** Midnight IST of the current Indian calendar day, whatever timezone the server runs in. */
+export function startOfIstDay(nowMs: number = Date.now()): Date {
+  const dayMs = 24 * 60 * 60 * 1000;
+  return new Date(Math.floor((nowMs + IST_OFFSET_MS) / dayMs) * dayMs - IST_OFFSET_MS);
+}
+
 export type PriorityLevel = 'OVERDUE' | 'RED' | 'YELLOW' | 'GREEN';
 
 /**

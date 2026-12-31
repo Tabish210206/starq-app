@@ -26,7 +26,7 @@ describe('BookingsService - Customer Booking Cancellation & Cutoff Rules', () =>
         create: jest.fn(),
       },
       partner: {
-        update: jest.fn(),
+        updateMany: jest.fn(),
       },
     };
 
@@ -72,8 +72,8 @@ describe('BookingsService - Customer Booking Cancellation & Cutoff Rules', () =>
         data: { status: 'REFUND_PENDING' },
       });
       // Partner slot released
-      expect(prisma.partner.update).toHaveBeenCalledWith({
-        where: { id: 'p-1' },
+      expect(prisma.partner.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: 'p-1', status: 'BUSY' }),
         data: { status: 'AVAILABLE' },
       });
       // Customer & Partner notified

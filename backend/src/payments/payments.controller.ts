@@ -25,6 +25,12 @@ export class PaymentsController {
     return this.paymentsService.getPublicConfig();
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Get('history')
+  history(@Request() req) {
+    return this.paymentsService.history(req.user.id);
+  }
+
   @Post('webhook')
   @HttpCode(200)
   async webhook(
