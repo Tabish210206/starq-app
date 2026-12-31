@@ -24,6 +24,8 @@ class AdminBooking {
   final String? partnerPhone;
   final String paymentStatus;
   final List<String> addons;
+  final List<String>? _serverActions;
+  final String? _serverPaymentStatus;
 
   bool get isUnassigned => partnerId == null || partnerId!.isEmpty;
 
@@ -82,7 +84,10 @@ class AdminBooking {
     this.partnerId,
     this.partnerName,
     this.partnerPhone,
-  });
+    List<String>? serverActions,
+    String? serverPaymentStatus,
+  })  : _serverActions = serverActions,
+        _serverPaymentStatus = serverPaymentStatus;
 
   factory AdminBooking.fromJson(Map<String, dynamic> j) {
     final user = j['user'] is Map ? Map<String, dynamic>.from(j['user'] as Map) : const <String, dynamic>{};
@@ -113,6 +118,8 @@ class AdminBooking {
       partnerPhone: partnerUser?['phone']?.toString(),
       paymentStatus: payStatus,
       addons: addons,
+      serverActions: (j['adminActions'] as List?)?.map((e) => e.toString()).toList(),
+      serverPaymentStatus: j['paymentStatus']?.toString(),
     );
   }
 
@@ -121,7 +128,47 @@ class AdminBooking {
   bool get canReassign => const ['PARTNER_ASSIGNED', 'PARTNER_ON_THE_WAY', 'PARTNER_ARRIVED'].contains(rawStatus);
   bool get canCancel => !const ['SERVICE_STARTED', 'SERVICE_IN_PROGRESS', 'SERVICE_COMPLETED', 'COMPLETED', 'CANCELLED', 'REFUNDED', 'REFUND_PENDING']
       .contains(rawStatus);
-  String get statusLabel => rawStatus.replaceAll('_', ' ');
+  /// What the admin can do now, most useful first. The server decides; the fallback covers an older server.
+  List<String> get actions => _serverActions ?? [
+        if (needsAssignment) 'ASSIGN',
+        if (canReassign) 'REASSIGN',
+        if (canCancel) 'CANCEL',
+      ];
+
+  String get statusLabel => switch (rawStatus) {
+        'CONFIRMED' || 'ASSIGNMENT_PENDING' => 'Needs partner',
+        'PENDING_PAYMENT' => 'Awaiting payment',
+        'PAYMENT_PROCESSING' => 'Checking payment',
+        'PAYMENT_FAILED' => 'Payment failed',
+        'SERVICE_COMPLETED' || 'CUSTOMER_FEEDBACK_PENDING' => 'Wash done',
+        'COMPLETED' => 'Closed',
+        _ => rawStatus.isEmpty ? 'Unknown' : '${rawStatus[0]}${rawStatus.substring(1).toLowerCase().replaceAll('_', ' ')}',
+      };
+
+  /// The next step for this booking in one line.
+  String get nextStep => switch (rawStatus) {
+        'PENDING_PAYMENT' || 'PAYMENT_PROCESSING' || 'PAYMENT_FAILED' => 'Waiting for the customer to pay.',
+        'CONFIRMED' || 'ASSIGNMENT_PENDING' => priority == AdminPriority.overdue
+            ? 'The slot has passed. Agree a new time with the customer, then reschedule.'
+            : 'Paid and confirmed. Assign a partner.',
+        'PARTNER_ASSIGNED' => 'Waiting for the partner to start the journey.',
+        'PARTNER_ON_THE_WAY' => 'Partner is travelling to the customer.',
+        'PARTNER_ARRIVED' => 'Partner is at the address and should start the wash.',
+        'SERVICE_STARTED' || 'SERVICE_IN_PROGRESS' => 'Wash in progress. Mark it complete only if the partner cannot.',
+        'SERVICE_COMPLETED' || 'CUSTOMER_FEEDBACK_PENDING' => 'Closes when the customer rates it, or close it now.',
+        'REFUND_PENDING' => 'Refund it in Razorpay, then record the refund ID here.',
+        _ => '',
+      };
+
+  String get paymentLabel => switch (_serverPaymentStatus) {
+        'PAID' => 'Paid',
+        'REFUND_PENDING' => 'Refund due',
+        'REFUNDED' => 'Refunded',
+        'UNDER_REVIEW' => 'Payment review',
+        'FAILED' => 'Payment failed',
+        'UNPAID' => 'Unpaid',
+        _ => paymentStatus == 'captured' ? 'Paid' : paymentStatus == 'refunded' ? 'Refunded' : 'Unpaid',
+      };
 }
 
 class AdminPartner {
@@ -137,6 +184,7 @@ class AdminPartner {
   final double rating;
   final bool isAvailableForSlot;
   final String? conflictReason;
+  final bool coversArea;
 
   AdminPartner({
     required this.id,
@@ -151,6 +199,7 @@ class AdminPartner {
     this.serviceArea,
     this.isAvailableForSlot = true,
     this.conflictReason,
+    this.coversArea = true,
   });
 
   factory AdminPartner.fromJson(Map<String, dynamic> j) {
@@ -168,6 +217,7 @@ class AdminPartner {
       rating: (j['rating'] as num?)?.toDouble() ?? 0,
       isAvailableForSlot: j['isAvailableForSlot'] != false,
       conflictReason: j['conflictReason']?.toString(),
+      coversArea: j['coversArea'] != false,
     );
   }
 
@@ -364,6 +414,15 @@ class AdminProvider extends ChangeNotifier {
   Future<String?> cancelBooking(String bookingId) =>
       _mutate(() async => _apiClient.patch('/admin/bookings/$bookingId/cancel'));
 
+  Future<String?> rescheduleBooking(String bookingId, DateTime when) => _mutate(() async => _apiClient.patch(
+        '/admin/bookings/$bookingId/reschedule',
+        data: {'scheduledAt': when.toUtc().toIso8601String()},
+      ));
+
+  /// Finishes a wash the partner could not finish, or closes a finished one.
+  Future<String?> completeBooking(String bookingId) =>
+      _mutate(() async => _apiClient.patch('/admin/bookings/$bookingId/complete'));
+
   Future<String?> completeRefund(String bookingId, String paymentId, String refundId) =>
       _mutate(() async => _apiClient.patch(
         '/admin/bookings/$bookingId/payments/$paymentId/refund',
@@ -415,9 +474,7 @@ class AdminProvider extends ChangeNotifier {
       _allApplications = list;
       _applications = applications;
       _applicationsError = null;
-      debugPrint('[AdminProvider] fetchApplications success: total=${_allApplications.length}, filtered=${_applications.length}, filter=$_applicationFilter');
-    } catch (e, st) {
-      debugPrint('[AdminProvider] fetchApplications error: $e\n$st');
+    } catch (e) {
       _applicationsError = _msg(e);
       _error = _applicationsError;
     } finally {

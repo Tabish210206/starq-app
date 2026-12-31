@@ -6,10 +6,12 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:starq_app/core/utils/formatters.dart';
+import 'package:starq_app/core/utils/ist_date_time.dart';
 import 'package:starq_app/app/theme/app_theme.dart';
 import 'package:starq_app/core/widgets/starq_logo.dart';
 import 'package:starq_app/features/auth/presentation/auth_provider.dart';
+import 'package:starq_app/features/notifications/notification_bell.dart';
+import 'package:starq_app/features/notifications/notification_provider.dart';
 import 'package:starq_app/features/providers/admin_provider.dart';
 import 'package:starq_app/features/support/complaint_model.dart';
 
@@ -71,7 +73,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
       final p = context.read<AdminProvider>();
       p.fetchStats();
       p.fetchRequests();
+      p.fetchBookings();
       p.fetchComplaints();
+      context.read<NotificationProvider?>()?.refresh();
     });
   }
 
@@ -108,6 +112,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
           ],
         ),
         actions: [
+          const NotificationBell(),
           IconButton(
             tooltip: "Refresh",
             icon: p.isLoading
@@ -281,73 +286,13 @@ class _RequestsTab extends StatelessWidget {
           const SizedBox(height: 4),
           Text(subtitle, style: TextStyle(fontSize: 12, color: titleColor.withValues(alpha: 0.85))),
           const SizedBox(height: 10),
-          ...items.map((u) => Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: borderColor.withValues(alpha: 0.7)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          u.booking.bookingNumber,
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: titleColor),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: bgColor,
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            u.timeRemainingText,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: titleColor,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Customer: ${u.customerName}${u.customerPhone.isNotEmpty ? " (${u.customerPhone})" : ""}',
-                      style: const TextStyle(fontSize: 12, color: AppColors.textDark),
-                    ),
-                    Text(
-                      'Service: ${u.booking.service?.name ?? "Wash Service"}',
-                      style: const TextStyle(fontSize: 12, color: AppColors.textDark, fontWeight: FontWeight.w500),
-                    ),
-                    Text(
-                      'Scheduled: ${AppFormatters.date(u.booking.scheduledDate)} · ${u.booking.scheduledTimeSlot}',
-                      style: const TextStyle(fontSize: 11.5, color: AppColors.textLight),
-                    ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.primary,
-                          side: const BorderSide(color: AppColors.primary),
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                          minimumSize: const Size(0, 32),
-                          visualDensity: VisualDensity.compact,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                        ),
-                        icon: const Icon(Icons.person_add_alt_1, size: 14),
-                        label: const Text('Assign Partner', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-                        onPressed: () => showAssignDialog(context, u),
-                      ),
-                    ),
-                  ],
-                ),
+          ...items.map((u) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(u.timeRemainingText, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: titleColor)),
+                  const SizedBox(height: 4),
+                  _BookingCard(b: u),
+                ],
               )),
         ],
       ),
@@ -430,10 +375,6 @@ class _RequestsTab extends StatelessWidget {
                   items: normalGreen,
                 ),
 
-                Text('Paid bookings that still need a service partner. Tap "Assign" to allot one.',
-                    style: AppTextStyles.body.copyWith(fontSize: 12.5)),
-                const SizedBox(height: 10),
-                ...p.requests.map((b) => _BookingCard(b: b)),
               ],
             ),
     );
@@ -534,8 +475,7 @@ class _BookingCard extends StatelessWidget {
                 children: [
                   Text(_money.format(bk.finalTotalAmount), style: const TextStyle(fontWeight: FontWeight.w700)),
                   const SizedBox(width: 8),
-                  _chip(b.paymentStatus == 'captured' ? 'PAID' : b.paymentStatus.toUpperCase(),
-                      b.paymentStatus == 'captured' ? Colors.green.shade700 : Colors.grey.shade700),
+                  _chip(b.paymentLabel, _paymentColor(b.paymentLabel)),
                   const Spacer(),
                   if (b.partnerName != null)
                     Flexible(
@@ -543,15 +483,19 @@ class _BookingCard extends StatelessWidget {
                     ),
                 ],
               ),
-              if (b.needsAssignment || b.canReassign) ...[
+              if (b.nextStep.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(b.nextStep, style: const TextStyle(fontSize: 12.5, color: AppColors.textDark)),
+              ],
+              if (b.actions.isNotEmpty && b.actions.first != 'CANCEL') ...[
                 const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
-                    icon: Icon(b.needsAssignment ? Icons.person_add_alt_1 : Icons.swap_horiz, color: AppColors.primary),
-                    label: Text(b.needsAssignment ? 'Assign service partner' : 'Reassign partner',
+                    icon: Icon(_actionIcon(b.actions.first), color: AppColors.primary),
+                    label: Text(_actionLabel(b.actions.first),
                         style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600)),
-                    onPressed: () => showAssignDialog(context, b),
+                    onPressed: () => _runAction(context, b, b.actions.first),
                   ),
                 ),
               ],
@@ -561,6 +505,118 @@ class _BookingCard extends StatelessWidget {
       ),
     );
   }
+}
+
+String _actionLabel(String action) => switch (action) {
+      'ASSIGN' => 'Assign service partner',
+      'REASSIGN' => 'Reassign partner',
+      'RESCHEDULE' => 'Reschedule',
+      'COMPLETE' => 'Mark wash complete',
+      'CLOSE' => 'Close booking',
+      'REFUND' => 'Open refund',
+      _ => 'Cancel booking',
+    };
+
+IconData _actionIcon(String action) => switch (action) {
+      'ASSIGN' => Icons.person_add_alt_1,
+      'REASSIGN' => Icons.swap_horiz,
+      'RESCHEDULE' => Icons.edit_calendar,
+      'COMPLETE' || 'CLOSE' => Icons.check_circle_outline,
+      'REFUND' => Icons.currency_exchange,
+      _ => Icons.cancel_outlined,
+    };
+
+Color _paymentColor(String label) => switch (label) {
+      'Paid' => Colors.green.shade700,
+      'Refunded' => Colors.blue.shade700,
+      'Refund due' || 'Payment review' => Colors.orange.shade800,
+      'Payment failed' => Colors.red.shade700,
+      _ => Colors.grey.shade700,
+    };
+
+Future<bool> _confirm(BuildContext context, String title, String text, String action) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        title: Text(title),
+        content: Text(text),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dctx, false), child: const Text('Go back')),
+          TextButton(onPressed: () => Navigator.pop(dctx, true), child: Text(action)),
+        ],
+      ),
+    ) ??
+    false;
+
+/// Runs one admin action on a booking. The same buttons and wording are used on cards and in details.
+Future<void> _runAction(BuildContext cardContext, AdminBooking b, String action) async {
+  // The list refreshes in the background and may drop the card while a picker is open.
+  final context = Navigator.of(cardContext).context;
+  final p = context.read<AdminProvider>();
+  switch (action) {
+    case 'ASSIGN' || 'REASSIGN':
+      return showAssignDialog(context, b);
+    case 'REFUND':
+      return showBookingDetailsSheet(context, b);
+    case 'RESCHEDULE':
+      final now = IstDateTime.nowIst;
+      final today = DateTime(now.year, now.month, now.day);
+      final current = IstDateTime.toIst(b.booking.scheduledDate);
+      final day = DateTime(current.year, current.month, current.day);
+      final date = await showDatePicker(
+        context: context,
+        helpText: 'New date',
+        initialDate: day.isBefore(today) ? today : day,
+        firstDate: today,
+        lastDate: today.add(const Duration(days: 90)),
+      );
+      if (date == null || !context.mounted) return;
+      final time = await showTimePicker(
+        context: context,
+        helpText: 'New time (India)',
+        initialTime: TimeOfDay(hour: current.hour, minute: current.minute),
+      );
+      if (time == null || !context.mounted) return;
+      final when = DateTime.utc(date.year, date.month, date.day, time.hour, time.minute).subtract(IstDateTime.istOffset);
+      final error = await p.rescheduleBooking(b.id, when);
+      if (context.mounted) _toast(context, error, 'Booking rescheduled. The customer has been told.');
+    case 'COMPLETE' || 'CLOSE':
+      final finishing = action == 'COMPLETE';
+      if (!await _confirm(
+        context,
+        finishing ? 'Mark this wash complete?' : 'Close this booking?',
+        finishing
+            ? 'Use this only when the partner cannot finish the job in their app. The photo check is skipped and the customer is told the wash is done.'
+            : 'The wash is done and nothing more is needed. The customer can still rate it.',
+        finishing ? 'Mark complete' : 'Close booking',
+      )) {
+        return;
+      }
+      final error = await p.completeBooking(b.id);
+      if (context.mounted) _toast(context, error, finishing ? 'Wash marked complete' : 'Booking closed');
+    case 'CANCEL':
+      if (!await _confirm(
+        context,
+        'Cancel booking?',
+        b.paymentLabel == 'Paid'
+            ? 'The customer has paid. The booking will move to Refund due. Refund it in Razorpay, then record the refund ID here.'
+            : 'This booking will be cancelled.',
+        'Cancel booking',
+      )) {
+        return;
+      }
+      final error = await p.cancelBooking(b.id);
+      if (context.mounted) _toast(context, error, 'Booking cancelled');
+  }
+}
+
+/// Opens a booking that is not on the current list, for example from a notification.
+Future<void> showBookingDetailsById(BuildContext context, String bookingId) async {
+  final p = context.read<AdminProvider>();
+  final details = await p.fetchBookingDetails(bookingId);
+  if (!context.mounted) return;
+  if (details == null) return _toast(context, p.error ?? 'Could not open this booking', '');
+  await showBookingDetailsSheet(context, AdminBooking.fromJson(details));
 }
 
 Future<void> showAssignDialog(BuildContext context, AdminBooking b) async {
@@ -613,7 +669,12 @@ Future<void> showAssignDialog(BuildContext context, AdminBooking b) async {
                     ),
                     subtitle: Text(
                       isAvail
-                          ? '${x.serviceArea != null ? '${x.serviceArea} · ' : ''}${x.completedJobs} jobs · Available'
+                          ? [
+                              if ((x.serviceArea ?? '').isNotEmpty) x.serviceArea!,
+                              if (!x.coversArea) 'Outside their area',
+                              '${x.completedJobs} jobs',
+                              if (x.status == 'OFFLINE') 'Offline, call to check',
+                            ].join(' · ')
                           : (x.conflictReason ?? 'Unavailable for this time slot'),
                       style: TextStyle(
                         fontSize: 12,
@@ -662,7 +723,8 @@ Future<void> showAssignDialog(BuildContext context, AdminBooking b) async {
 Color _partnerColor(String s) =>
     s == 'AVAILABLE' ? Colors.green.shade700 : (s == 'BUSY' ? Colors.orange.shade800 : Colors.grey.shade600);
 
-Future<void> showBookingDetailsSheet(BuildContext context, AdminBooking b) async {
+Future<void> showBookingDetailsSheet(BuildContext cardContext, AdminBooking b) async {
+  final context = Navigator.of(cardContext).context;
   final p = context.read<AdminProvider>();
   final bk = b.booking;
   final detailsFuture = p.fetchBookingDetails(b.id); // fetch once, not on every sheet rebuild
@@ -690,6 +752,10 @@ Future<void> showBookingDetailsSheet(BuildContext context, AdminBooking b) async
                 _chip(b.statusLabel, _statusColor(b.rawStatus)),
               ]),
               Text(bk.bookingNumber, style: AppTextStyles.body),
+              if (b.nextStep.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(b.nextStep, style: const TextStyle(fontWeight: FontWeight.w600)),
+              ],
               const Divider(height: 24),
               _kv('Customer', b.customerName, action: b.customerPhone.isEmpty ? null : () => _call(ctx, b.customerPhone)),
               _kv('Phone', b.customerPhone.isEmpty ? '—' : b.customerPhone),
@@ -699,7 +765,7 @@ Future<void> showBookingDetailsSheet(BuildContext context, AdminBooking b) async
               _kv('Vehicle', bk.vehicle != null ? '${bk.vehicle!.brand} ${bk.vehicle!.model} · ${bk.vehicle!.registrationNumber}' : '—'),
               if (b.addons.isNotEmpty) _kv('Add-ons', b.addons.join(', ')),
               _kv('Amount', _money.format(bk.finalTotalAmount)),
-              _kv('Payment', b.paymentStatus == 'captured' ? 'Paid' : b.paymentStatus),
+              _kv('Payment', b.paymentLabel),
               if (d?['paymentReviewReason'] case final String reason)
                 _kv('Payment review', reason),
               for (final payment in payments) ...[
@@ -748,41 +814,29 @@ Future<void> showBookingDetailsSheet(BuildContext context, AdminBooking b) async
                   action: (b.partnerPhone ?? '').isEmpty ? null : () => _call(ctx, b.partnerPhone!)),
               const SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
-                if (b.needsAssignment || b.canReassign)
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(minimumSize: const Size(0, 44)),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      showAssignDialog(context, b);
-                    },
-                    icon: const Icon(Icons.person_add_alt_1, color: Colors.white),
-                    label: Text(b.needsAssignment ? 'Assign partner' : 'Reassign'),
-                  ),
-                if (b.canCancel)
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
-                    onPressed: () async {
-                      final ok = await showDialog<bool>(
-                        context: ctx,
-                        builder: (dctx) => AlertDialog(
-                          title: const Text('Cancel booking?'),
-                          content: Text(b.paymentStatus == 'captured'
-                              ? 'The customer has paid. The booking will move to REFUND PENDING — refund it from your Razorpay dashboard.'
-                              : 'This booking will be cancelled.'),
-                          actions: [
-                            TextButton(onPressed: () => Navigator.pop(dctx, false), child: const Text('Keep')),
-                            TextButton(onPressed: () => Navigator.pop(dctx, true), child: const Text('Cancel booking')),
-                          ],
+                for (final (i, action) in b.actions.where((a) => a != 'REFUND').indexed)
+                  i == 0 && action != 'CANCEL'
+                      ? ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(minimumSize: const Size(0, 44)),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _runAction(context, b, action);
+                          },
+                          icon: Icon(_actionIcon(action), color: Colors.white),
+                          label: Text(_actionLabel(action)),
+                        )
+                      : OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 44),
+                            foregroundColor: action == 'CANCEL' ? Colors.red : null,
+                          ),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _runAction(context, b, action);
+                          },
+                          icon: Icon(_actionIcon(action)),
+                          label: Text(_actionLabel(action)),
                         ),
-                      );
-                      if (ok != true) return;
-                      final err = await p.cancelBooking(b.id);
-                      if (ctx.mounted) Navigator.pop(ctx);
-                      if (context.mounted) _toast(context, err, 'Booking cancelled');
-                    },
-                    icon: const Icon(Icons.cancel_outlined, color: Colors.red),
-                    label: const Text('Cancel booking', style: TextStyle(color: Colors.red)),
-                  ),
               ]),
               const SizedBox(height: 18),
               Text('Status history', style: AppTextStyles.subheading.copyWith(fontSize: 15)),
@@ -1189,11 +1243,6 @@ class _ApplicationsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.watch<AdminProvider>();
     final apps = p.applications;
-    debugPrint('[_ApplicationsTab] build: totalApps=${p.pendingApplicationsCount}, filteredApps=${apps.length}, selectedFilter="${p.applicationFilter}", isLoading=${p.isLoading}, error=${p.error}');
-    for (int idx = 0; idx < apps.length; idx++) {
-      final a = apps[idx] is Map ? apps[idx] : {};
-      debugPrint('[_ApplicationsTab] record[$idx]: id=${a['applicationId'] ?? a['id']}, status=${a['status']}');
-    }
 
     return Column(
       children: [
