@@ -379,29 +379,10 @@ class _SignInScreenState extends State<SignInScreen> {
                         ),
                         const SizedBox(height: 16),
 
-                        // Social Buttons Row (Height 48px, Text 15sp)
-                        Row(
-                          children: [
-                            Expanded(
-                              child: SocialSignInButton(
-                                icon: const GoogleLogo(size: 20),
-                                label: 'Google',
-                                onTap: () => _handleSocial('google'),
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: SocialSignInButton(
-                                icon: const Icon(
-                                  Icons.apple,
-                                  color: Colors.black,
-                                  size: 22,
-                                ),
-                                label: 'Apple',
-                                onTap: () => _handleSocial('apple'),
-                              ),
-                            ),
-                          ],
+                        SocialSignInButton(
+                          icon: const GoogleLogo(size: 20),
+                          label: 'Continue with Google',
+                          onTap: () => _handleSocial('google'),
                         ),
                         const SizedBox(height: 18),
 

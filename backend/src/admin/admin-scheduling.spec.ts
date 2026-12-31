@@ -10,6 +10,7 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
   let prisma: any;
 
   beforeEach(async () => {
+    jest.useFakeTimers({ now: new Date('2026-11-19T10:00:00.000Z') });
     process.env.PARTNER_SCHEDULING_BUFFER_MINUTES = '30';
 
     const mockPrisma: any = {
@@ -57,6 +58,8 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
     service = module.get<AdminService>(AdminService);
     prisma = module.get<PrismaService>(PrismaService);
   });
+
+  afterEach(() => jest.useRealTimers());
 
   const activePartner = {
     id: 'partner-100',

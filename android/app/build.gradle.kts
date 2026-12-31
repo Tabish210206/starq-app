@@ -18,6 +18,12 @@ val envMapsKey: String? = rootProject.file("../.env").takeIf { it.exists() }?.re
     ?.substringAfter("=")?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
 val mapsApiKey: String = (localProps.getProperty("MAPS_API_KEY") ?: envMapsKey ?: System.getenv("MAPS_API_KEY") ?: "")
 
+// Play upload key: android/key.properties (not committed) with storeFile/storePassword/keyAlias/keyPassword.
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
 android {
     namespace = "com.example.starq_app"
     compileSdk = flutter.compileSdkVersion
@@ -29,8 +35,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.starq_app"
+        applicationId = "com.starq.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -44,11 +49,21 @@ android {
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
     }
 
+    signingConfigs {
+        if (keystoreProps.getProperty("storeFile") != null) {
+            create("release") {
+                storeFile = file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Falls back to debug signing when key.properties is absent (local `flutter run --release`).
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 }

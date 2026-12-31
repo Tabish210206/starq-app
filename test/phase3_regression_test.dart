@@ -406,9 +406,10 @@ void main() {
         routes: [
           GoRoute(
             path: '/booking-summary',
-            builder: (context, state) => const BookingSummaryScreen(
+            builder: (context, state) => BookingSummaryScreen(
               data: {
                 'addressId': 'verified-addr-99',
+                'date': DateTime.now().toUtc().add(const Duration(days: 1)),
                 'serviceId': 'service-valid-1',
                 'serviceTitle': 'Exterior Wash',
                 'servicePrice': '₹249',

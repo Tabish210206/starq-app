@@ -305,23 +305,18 @@ export class AuthService {
   }
 
   async socialLogin(dto: SocialLoginDto) {
-    // SECURITY: this endpoint trusts the email sent by the client without verifying a
-    // Google/Apple ID token, so anyone could log in as anyone. Keep it disabled unless
-    // explicitly enabled for local development.
-    if ((process.env.ALLOW_INSECURE_SOCIAL_LOGIN ?? 'false').toLowerCase() !== 'true') {
-      throw new BadRequestException('Social sign-in is not available yet. Please use mobile OTP or email.');
-    }
-    const existingSocial = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    const identity = await this.resolveSocialIdentity(dto);
+    const existingSocial = await this.prisma.user.findUnique({ where: { email: identity.email } });
     if (existingSocial && existingSocial.role !== 'CUSTOMER') {
       throw new UnauthorizedException('Use your staff credentials to sign in');
     }
-    let user = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    let user = existingSocial;
     if (!user) {
       const candidateCode = generateRandomReferralCode();
       user = await this.prisma.user.create({
         data: {
-          email: dto.email,
-          fullName: dto.fullName,
+          email: identity.email,
+          fullName: identity.fullName,
           role: 'CUSTOMER',
           referralCode: candidateCode,
         }
@@ -346,6 +341,49 @@ export class AuthService {
       }
     }
     return this.generateTokens(user);
+  }
+
+  private async resolveSocialIdentity(dto: SocialLoginDto): Promise<{ email: string; fullName: string }> {
+    if (dto.provider?.toLowerCase() === 'google' && dto.idToken) {
+      return this.verifyGoogleIdToken(dto.idToken);
+    }
+    // SECURITY: trusting a client-sent email lets anyone sign in as anyone; local development only.
+    if ((process.env.ALLOW_INSECURE_SOCIAL_LOGIN ?? 'false').toLowerCase() === 'true' && dto.email) {
+      return { email: dto.email.trim().toLowerCase(), fullName: dto.fullName?.trim() || 'STARQ User' };
+    }
+    throw new BadRequestException('Social sign-in is not available. Please use mobile OTP or email.');
+  }
+
+  private async verifyGoogleIdToken(idToken: string): Promise<{ email: string; fullName: string }> {
+    // GOOGLE_OAUTH_CLIENT_IDS: comma-separated OAuth client IDs the token may be issued for
+    // (the Web client ID the app passes as serverClientId).
+    const allowedAudiences = (process.env.GOOGLE_OAUTH_CLIENT_IDS ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (allowedAudiences.length === 0) {
+      throw new BadRequestException('Google sign-in is not configured on the server.');
+    }
+    let claims: Record<string, any>;
+    try {
+      const res = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+      );
+      if (!res.ok) throw new Error(`tokeninfo ${res.status}`);
+      claims = (await res.json()) as Record<string, any>;
+    } catch (_) {
+      throw new UnauthorizedException('Google sign-in failed. Please try again.');
+    }
+    const issuerOk = claims.iss === 'accounts.google.com' || claims.iss === 'https://accounts.google.com';
+    const notExpired = Number(claims.exp) * 1000 > Date.now();
+    const emailVerified = claims.email_verified === true || claims.email_verified === 'true';
+    if (!issuerOk || !notExpired || !allowedAudiences.includes(claims.aud) || !claims.email || !emailVerified) {
+      throw new UnauthorizedException('Google sign-in failed. Please try again.');
+    }
+    return {
+      email: String(claims.email).trim().toLowerCase(),
+      fullName: String(claims.name || claims.given_name || String(claims.email).split('@')[0]).trim(),
+    };
   }
 
   private generateTokens(user: any) {

@@ -7,7 +7,7 @@
     "format": "prettier --write \"src/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
-    "start:prod": "node dist/main",
+    "start:prod": "node dist/src/main.js",
     "test": "jest",
     "prisma:seed": "npx prisma db seed",
     "create-admin": "ts-node scripts/create-admin.ts",

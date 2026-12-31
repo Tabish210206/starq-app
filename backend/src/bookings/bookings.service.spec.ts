@@ -18,8 +18,10 @@ describe('BookingsService', () => {
   let service: BookingsService;
   let prisma: PrismaService;
   let pricing: PricingService;
+  let scheduledAt: string;
 
   beforeEach(async () => {
+    scheduledAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         BookingsService,
@@ -61,7 +63,7 @@ describe('BookingsService', () => {
       vehicleId: 'v1', 
       serviceId: 's1', 
       addressId: 'foreign_or_invalid_addr', 
-      scheduledAt: new Date().toISOString() 
+      scheduledAt,
     })).rejects.toThrow(BadRequestException);
   });
 
@@ -76,7 +78,7 @@ describe('BookingsService', () => {
       vehicleId: 'v1', 
       serviceId: 's1', 
       addressId: 'a1_archived', 
-      scheduledAt: new Date().toISOString() 
+      scheduledAt,
     })).rejects.toThrow(BadRequestException);
   });
 
@@ -84,7 +86,7 @@ describe('BookingsService', () => {
     await expect(service.create('u1', { 
       vehicleId: 'v1', 
       serviceId: 's1', 
-      scheduledAt: new Date().toISOString() 
+      scheduledAt,
     })).rejects.toThrow(BadRequestException);
   });
 
@@ -92,7 +94,7 @@ describe('BookingsService', () => {
     await expect(service.create('u1', { 
       vehicleId: 'v1', 
       serviceId: 's1', 
-      scheduledAt: new Date().toISOString(),
+      scheduledAt,
       addressData: { line1: '', city: 'Noida' }
     })).rejects.toThrow(BadRequestException);
   });
@@ -108,7 +110,7 @@ describe('BookingsService', () => {
     const result = await service.create('u1', { 
       vehicleId: 'v1', 
       serviceId: 's1', 
-      scheduledAt: new Date().toISOString(),
+      scheduledAt,
       addressData: { line1: 'Sector 50', city: 'Noida' }
     });
     expect(result.booking.id).toEqual('b1');
@@ -131,7 +133,7 @@ describe('BookingsService', () => {
       vehicleId: 'v1', 
       serviceId: 's1', 
       addressId: 'a1', 
-      scheduledAt: new Date().toISOString() 
+      scheduledAt,
     });
 
     expect(result.orderId).toEqual('order_mock_b1');
@@ -147,7 +149,7 @@ describe('BookingsService', () => {
       vehicleId: 'v1', 
       serviceId: '', 
       addressId: 'a1', 
-      scheduledAt: new Date().toISOString() 
+      scheduledAt,
     })).rejects.toThrow(BadRequestException);
   });
 
@@ -160,7 +162,7 @@ describe('BookingsService', () => {
       vehicleId: 'v1', 
       serviceId: 'nonexistent_service_id', 
       addressId: 'a1', 
-      scheduledAt: new Date().toISOString() 
+      scheduledAt,
     })).rejects.toThrow(BadRequestException);
   });
 
@@ -173,7 +175,7 @@ describe('BookingsService', () => {
       vehicleId: 'v1', 
       serviceId: 's1', 
       addressId: 'a1', 
-      scheduledAt: new Date().toISOString() 
+      scheduledAt,
     })).rejects.toThrow(BadRequestException);
   });
 
@@ -185,7 +187,7 @@ describe('BookingsService', () => {
       vehicleId: 'foreign_vehicle_id', 
       serviceId: 's1', 
       addressId: 'a1', 
-      scheduledAt: new Date().toISOString() 
+      scheduledAt,
     })).rejects.toThrow(BadRequestException);
   });
 
@@ -207,7 +209,7 @@ describe('BookingsService', () => {
       vehicleId: 'v_car', 
       serviceId: 's_bike', 
       addressId: 'a1', 
-      scheduledAt: new Date().toISOString() 
+      scheduledAt,
     })).rejects.toThrow(BadRequestException);
   });
 
@@ -229,7 +231,7 @@ describe('BookingsService', () => {
       vehicleId: 'v_bike', 
       serviceId: 's_car', 
       addressId: 'a1', 
-      scheduledAt: new Date().toISOString() 
+      scheduledAt,
     })).rejects.toThrow(BadRequestException);
   });
 
@@ -276,6 +278,7 @@ describe('BookingsService', () => {
             variants: [{ id: 'var_det', price: 999.0 }],
           }),
         },
+        bookingStatusHistory: { create: jest.fn() },
         bookingItem: { create: jest.fn() },
         bookingAddon: { create: jest.fn() },
       };
@@ -292,7 +295,7 @@ describe('BookingsService', () => {
       vehicleId: 'v_car', 
       serviceId: 's_detailing', 
       addressId: 'a1', 
-      scheduledAt: new Date().toISOString() 
+      scheduledAt,
     });
 
     // Authoritative quote total
@@ -360,6 +363,7 @@ describe('BookingsService', () => {
             variants: [{ id: 'var_c', price: 249.0 }],
           }),
         },
+        bookingStatusHistory: { create: jest.fn() },
         bookingItem: { create: jest.fn() },
         bookingAddon: { create: jest.fn() },
       };
@@ -368,12 +372,11 @@ describe('BookingsService', () => {
 
     jest.spyOn(prisma.payment, 'create').mockResolvedValue({ id: 'pay_idem_123', amount: 249.0 } as any);
 
-    const scheduled = new Date().toISOString();
     const result1 = await service.create('u1', {
       vehicleId: 'v_car',
       serviceId: 's_car',
       addressId: 'a1',
-      scheduledAt: scheduled,
+      scheduledAt,
       idempotencyKey: 'client-idem-key-test-1',
     });
 
@@ -381,7 +384,7 @@ describe('BookingsService', () => {
       vehicleId: 'v_car',
       serviceId: 's_car',
       addressId: 'a1',
-      scheduledAt: scheduled,
+      scheduledAt,
       idempotencyKey: 'client-idem-key-test-1',
     });
 
@@ -404,7 +407,7 @@ describe('BookingsService', () => {
       service.create('u1', {
         serviceId: 's_bike_bucket',
         addressId: 'a1',
-        scheduledAt: new Date().toISOString(),
+        scheduledAt,
       }),
     ).rejects.toThrow('Please select or add a vehicle to complete your booking');
   });

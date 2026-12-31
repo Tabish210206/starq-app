@@ -51,8 +51,4 @@ However, for future updates, you can apply migrations safely on Render by either
 2. Or changing your Build Command to: `npm install && npx prisma generate && npx prisma migrate deploy && npm run build`
 
 ## Step 6: Link to Flutter App
-Once your Render deployment is verified via the `/health` endpoint:
-1. Open `lib/core/config/env_config.dart` in your Flutter project.
-2. Update the `kReleaseMode` fallback URL to match your Render URL:
-   `return 'https://starq-api.onrender.com/api/v1';`
-3. Also update your local `.env` if you want to test against production (not recommended for daily dev).
+Once your Render deployment passes the health check, set `API_BASE_URL` in the Flutter project's root `.env` before building the release. Include the API prefix, for example `API_BASE_URL=https://starq-api.onrender.com/api/v1`. The Flutter build bundles this file and the configured URL takes precedence over the release fallback.

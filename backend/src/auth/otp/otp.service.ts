@@ -9,25 +9,31 @@ import { IOtpProvider } from './otp.interface';
 import { Fast2SmsOtpProvider } from './providers/fast2sms.provider';
 import { Msg91OtpProvider } from './providers/msg91.provider';
 import { DevMockOtpProvider } from './providers/dev-mock.provider';
+import { DiOtpProvider } from './providers/diotp.provider';
 
-interface StoredOtpSession {
-  hashedCode: string;
+type StoredOtpSession = {
   expiresAt: number;
+  resendAt: number;
   attempts: number;
-}
+} & ({ hashedCode: string } | { challengeId: string });
 
 @Injectable()
 export class OtpService {
   private readonly logger = new Logger(OtpService.name);
   private readonly sessions = new Map<string, StoredOtpSession>();
-  private readonly activeProvider: IOtpProvider;
+  private readonly pending = new Set<string>();
+  private readonly activeProvider: IOtpProvider | DiOtpProvider;
 
   constructor(
     private readonly fast2SmsProvider: Fast2SmsOtpProvider,
     private readonly msg91Provider: Msg91OtpProvider,
     private readonly devMockProvider: DevMockOtpProvider,
+    diOtpProvider: DiOtpProvider,
   ) {
-    if (process.env.FAST2SMS_API_KEY) {
+    if (process.env.DIOTP_API_KEY?.trim()) {
+      this.activeProvider = diOtpProvider;
+      this.logger.log('Active OTP Provider: DIOTP');
+    } else if (process.env.FAST2SMS_API_KEY) {
       this.activeProvider = this.fast2SmsProvider;
       this.logger.log('Active OTP Provider: FAST2SMS');
     } else if (process.env.MSG91_AUTH_KEY) {
@@ -60,30 +66,38 @@ export class OtpService {
     return crypto.createHash('sha256').update(otp).digest('hex');
   }
 
-  async sendOtp(phone: string): Promise<{ success: boolean; message: string; devOtp?: string }> {
+  async sendOtp(phone: string, purpose = 'LOGIN'): Promise<{ success: boolean; message: string; devOtp?: string }> {
     const normalized = this.normalizePhone(phone);
+    return this.withPendingRequest(normalized, () => this.sendCode(normalized, purpose));
+  }
 
-    // Rate-limiting check: if an active non-expired OTP was requested in the last 60 seconds
-    const existing = this.sessions.get(normalized);
-    if (existing && existing.expiresAt - Date.now() > 4 * 60 * 1000) {
+  private async sendCode(phone: string, purpose: string) {
+    const existing = this.sessions.get(phone);
+    if (existing && Date.now() < existing.resendAt) {
       throw new BadRequestException('Please wait 60 seconds before requesting another OTP');
     }
 
-    // Generate 6-digit numeric OTP
-    const isDev = process.env.NODE_ENV !== 'production' && this.activeProvider.name === 'DEV_MOCK';
-    const otp = isDev ? '123456' : Math.floor(100000 + Math.random() * 900000).toString();
+    if (this.activeProvider instanceof DiOtpProvider) {
+      const challenge = await this.activeProvider.startOtp(phone, purpose === 'REGISTER' ? 'signup' : 'login');
+      this.sessions.set(phone, { ...challenge, resendAt: Date.now() + 60_000, attempts: 0 });
+      return { success: true, message: 'Verification code sent successfully' };
+    }
 
-    const result = await this.activeProvider.sendOtp(normalized, otp);
+    const isDev = process.env.NODE_ENV !== 'production' && this.activeProvider.name === 'DEV_MOCK';
+    const otp = isDev ? '123456' : crypto.randomInt(100000, 1000000).toString();
+
+    const result = await this.activeProvider.sendOtp(phone, otp);
     if (!result.success) {
       throw new InternalServerErrorException(
         result.error || 'Failed to dispatch verification code via SMS provider',
       );
     }
 
-    // Store in-memory with 5-minute expiry
-    this.sessions.set(normalized, {
+    const sentAt = Date.now();
+    this.sessions.set(phone, {
       hashedCode: this.hashOtp(otp),
-      expiresAt: Date.now() + 5 * 60 * 1000,
+      expiresAt: sentAt + 5 * 60_000,
+      resendAt: sentAt + 60_000,
       attempts: 0,
     });
 
@@ -96,36 +110,52 @@ export class OtpService {
 
   async verifyOtp(phone: string, code: string): Promise<boolean> {
     const normalized = this.normalizePhone(phone);
-    const session = this.sessions.get(normalized);
+    return this.withPendingRequest(normalized, () => this.verifyCode(normalized, code.trim()));
+  }
+
+  private async verifyCode(phone: string, code: string): Promise<boolean> {
+    const session = this.sessions.get(phone);
 
     if (!session) {
       throw new BadRequestException('No verification code requested for this number or code expired');
     }
 
     if (Date.now() > session.expiresAt) {
-      this.sessions.delete(normalized);
+      this.sessions.delete(phone);
       throw new BadRequestException('Verification code has expired. Please request a new one');
     }
 
     if (session.attempts >= 3) {
-      this.sessions.delete(normalized);
+      this.sessions.delete(phone);
       throw new BadRequestException('Too many incorrect attempts. Please request a new code');
     }
 
-    session.attempts += 1;
-    const incomingHash = this.hashOtp(code.trim());
-
-    if (incomingHash !== session.hashedCode) {
+    const verified = 'challengeId' in session
+      ? this.activeProvider instanceof DiOtpProvider && await this.activeProvider.verifyOtp(session.challengeId, code)
+      : this.hashOtp(code) === session.hashedCode;
+    if (!verified) {
+      session.attempts += 1;
       throw new BadRequestException('Incorrect verification code. Please check and try again');
     }
 
-    // Verified successfully -> clear session
-    this.sessions.delete(normalized);
+    this.sessions.delete(phone);
     return true;
   }
 
-  async send(phone: string, purpose?: any) {
-    return this.sendOtp(phone);
+  private async withPendingRequest<T>(phone: string, request: () => Promise<T>): Promise<T> {
+    if (this.pending.has(phone)) {
+      throw new BadRequestException('A verification request is already in progress. Please try again.');
+    }
+    this.pending.add(phone);
+    try {
+      return await request();
+    } finally {
+      this.pending.delete(phone);
+    }
+  }
+
+  async send(phone: string, purpose?: string) {
+    return this.sendOtp(phone, purpose);
   }
 
   async verify(phone: string, purpose: any, code: string) {

@@ -6,6 +6,7 @@ import { OtpService } from './otp/otp.service';
 import { Fast2SmsOtpProvider } from './otp/providers/fast2sms.provider';
 import { Msg91OtpProvider } from './otp/providers/msg91.provider';
 import { DevMockOtpProvider } from './otp/providers/dev-mock.provider';
+import { DiOtpProvider } from './otp/providers/diotp.provider';
 import { PartnersService } from '../partners/partners.service';
 import { AdminService } from '../admin/admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -79,6 +80,7 @@ describe('STARQ Registration & Verification System', () => {
         Fast2SmsOtpProvider,
         Msg91OtpProvider,
         DevMockOtpProvider,
+        DiOtpProvider,
         PartnersService,
         AdminService,
         RolesGuard,
