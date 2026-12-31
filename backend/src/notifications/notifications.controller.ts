@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Patch, Body, Param, UseGuards, Request } from '@nestjs/common';
+import { Controller, Delete, Post, Get, Patch, Body, Param, UseGuards, Request } from '@nestjs/common';
 import { NotificationsService } from './notifications.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 
@@ -9,7 +9,12 @@ export class NotificationsController {
 
   @Post('device-token')
   async registerToken(@Request() req, @Body() body: { token: string; platform?: string }) {
-    return this.notificationsService.registerToken(req.user.id, body.token, body.platform);
+    return this.notificationsService.registerToken(req.user.id, body?.token, body?.platform);
+  }
+
+  @Delete('device-token')
+  async removeToken(@Request() req, @Body() body: { token: string }) {
+    return this.notificationsService.removeToken(req.user.id, body?.token);
   }
 
   @Get()

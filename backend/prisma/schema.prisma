@@ -265,6 +265,8 @@ model Notification {
   body      String
   type      String
   data      Json?
+  // One event for one user. The unique key makes retried webhooks and repeat verifies silent.
+  dedupeKey String?   @unique
   readAt    DateTime?
   createdAt DateTime  @default(now())
 
