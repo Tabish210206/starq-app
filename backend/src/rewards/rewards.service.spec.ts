@@ -30,6 +30,7 @@ describe('RewardsModule', () => {
       findUnique: jest.fn(),
       findMany: jest.fn(),
     },
+    $queryRaw: jest.fn(),
     $transaction: jest.fn(async (cb) => {
       if (typeof cb === 'function') {
         return cb(mockPrisma);

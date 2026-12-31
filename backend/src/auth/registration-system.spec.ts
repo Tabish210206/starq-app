@@ -20,6 +20,7 @@ describe('STARQ Registration & Verification System', () => {
   let reflector: Reflector;
 
   const mockPrisma = {
+      booking: { findMany: jest.fn().mockResolvedValue([]) },
     user: {
       findFirst: jest.fn(),
       findUnique: jest.fn(),
@@ -343,6 +344,7 @@ describe('STARQ Registration & Verification System', () => {
       mockPrisma.partnerApplication.findUnique.mockResolvedValue({
         id: 'app1',
         userId: 'u1',
+        user: { id: 'u1', role: 'CUSTOMER', roles: ['CUSTOMER'] },
       });
       mockPrisma.partnerApplication.update.mockReturnValue({
         id: 'app1',

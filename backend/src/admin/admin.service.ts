@@ -6,7 +6,7 @@ import { UpdateComplaintDto } from '../complaints/complaints.dto';
 import { CreatePartnerDto, UpdatePartnerAdminDto } from './admin.dto';
 import { normalizeIndianPhone, phoneLookupVariants } from '../auth/phone.util';
 import { generateRandomReferralCode } from '../rewards/referral-code.util';
-import { ApplicationStatus, BookingStatus } from '@prisma/client';
+import { ApplicationStatus, BookingStatus, Role } from '@prisma/client';
 import { PrivateStorageService } from '../storage/private-storage.service';
 import * as bcrypt from 'bcryptjs';
 import { calculatePriority, startOfIstDay } from '../common/time.util';
@@ -874,6 +874,7 @@ export class AdminService {
 
     const application = await this.prisma.partnerApplication.findUnique({
       where: { id: applicationId },
+      include: { user: true },
     });
     if (!application) throw new NotFoundException('Partner application not found');
 
@@ -887,14 +888,9 @@ export class AdminService {
           reviewedById: adminUserId,
         },
       }),
-      this.prisma.partner.updateMany({
-        where: { userId: application.userId },
-        data: {
-          isActive: false,
-          status: 'OFFLINE',
-        },
-      }),
+      ...this.removePartnerAccess(application.user),
     ]);
+    await this.returnJobs(application.userId, adminUserId);
 
     await this.notificationsService.sendNotification(
       application.userId,
@@ -922,20 +918,44 @@ export class AdminService {
           reviewedById: adminUserId,
         },
       }),
-      this.prisma.partner.updateMany({
-        where: { userId: application.userId },
-        data: {
-          isActive: false,
-          status: 'OFFLINE',
-        },
-      }),
-      this.prisma.user.update({
-        where: { id: application.userId },
-        data: { role: 'CUSTOMER', roles: (application.user.roles ?? []).filter((role) => role !== 'PARTNER') },
-      }),
+      ...this.removePartnerAccess(application.user),
     ]);
+    await this.returnJobs(application.userId, adminUserId);
 
     return updatedApp;
+  }
+
+  private removePartnerAccess(user: { id: string; role: Role; roles: Role[] }) {
+    const role = user.role === 'PARTNER' ? 'CUSTOMER' : user.role;
+    return [
+      this.prisma.partner.updateMany({ where: { userId: user.id }, data: { isActive: false, status: 'OFFLINE' } }),
+      this.prisma.user.update({
+        where: { id: user.id },
+        data: { role, roles: [...new Set([...(user.roles ?? []).filter((r) => r !== 'PARTNER'), role])] },
+      }),
+    ];
+  }
+
+  /** Jobs a removed partner has not started go back to the admin queue. Started ones need a call, so they stay visible as active. */
+  private async returnJobs(partnerUserId: string, adminUserId: string) {
+    const jobs = await this.prisma.booking.findMany({
+      where: { status: 'PARTNER_ASSIGNED', partner: { userId: partnerUserId } },
+      select: { id: true, userId: true, scheduledAt: true, partnerId: true },
+    });
+    for (const job of jobs) {
+      const eventId = await this.prisma.$transaction(async (tx) => {
+        const moved = await tx.booking.updateMany({
+          where: { id: job.id, partnerId: job.partnerId, status: 'PARTNER_ASSIGNED' },
+          data: { status: 'ASSIGNMENT_PENDING', partnerId: null },
+        });
+        if (!moved.count) return null; // Changed by someone else meanwhile.
+        const entry = await tx.bookingStatusHistory.create({
+          data: { bookingId: job.id, status: 'ASSIGNMENT_PENDING', notes: 'Partner access removed', actorUserId: adminUserId },
+        });
+        return entry.id;
+      });
+      if (eventId) await notifyPartner(this.notificationsService, partnerUserId, job, 'JOB_REMOVED', eventId);
+    }
   }
 }
 

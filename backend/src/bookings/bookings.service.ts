@@ -308,7 +308,9 @@ export class BookingsService {
     let isLive = false;
     let reason = '';
 
-    if (!booking.partnerId) {
+    if (!booking.partnerId && !['CONFIRMED', 'ASSIGNMENT_PENDING'].includes(booking.status)) {
+      reason = 'Live tracking is not available for this booking.';
+    } else if (!booking.partnerId) {
       reason = 'Partner assignment in progress. Live tracking will activate once assigned.';
     } else if (!isEligible) {
       reason = booking.status === 'COMPLETED'
@@ -322,7 +324,9 @@ export class BookingsService {
       });
 
       if (!loc) {
-        reason = 'Partner is assigned. Waiting for partner device to broadcast live GPS.';
+        reason = booking.status === 'PARTNER_ASSIGNED'
+          ? 'Live location starts when your partner sets off.'
+          : 'Waiting for your partner\'s location.';
       } else {
         const recordedDate = loc.recordedAt ? new Date(loc.recordedAt) : new Date();
         const ageSeconds = (Date.now() - recordedDate.getTime()) / 1000;

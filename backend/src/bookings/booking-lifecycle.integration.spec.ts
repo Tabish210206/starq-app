@@ -239,4 +239,33 @@ suite('Booking lifecycle and notifications against PostgreSQL', () => {
     expect(await payments.history(stranger)).toEqual([]);
     expect(await payments.history(customerId)).toMatchObject([{ status: 'PAID', amountPaise: 29900, bookingId: b.id, serviceName: 'Lifecycle wash' }]);
   });
+
+  it('suspending or rejecting a partner returns jobs not yet started and removes the role', async () => {
+    for (const remove of [
+      (id: string) => admin.suspendPartner(id, adminId),
+      (id: string) => admin.rejectPartnerApplication(id, adminId, 'ID expired'),
+    ]) {
+      const p = await partner();
+      const application = await prisma.partnerApplication.create({ data: {
+        applicationId: randomUUID(), userId: p.userId, fullName: 'Test', email: 'p@example.com', phone: '9000000000', address: 'A', city: 'Noida',
+        pinCode: '201309', profilePhotoPath: 'x', idDocumentType: 'AADHAAR', idDocumentPath: 'x', status: 'APPROVED',
+      } });
+      const waiting = await booking('PARTNER_ASSIGNED', hours(6), p.id);
+      const started = await booking('SERVICE_IN_PROGRESS', hours(-1), p.id);
+      await remove(application.id);
+      expect(await prisma.booking.findUnique({ where: { id: waiting.id } })).toMatchObject({ status: 'ASSIGNMENT_PENDING', partnerId: null });
+      expect(await prisma.booking.findUnique({ where: { id: started.id } })).toMatchObject({ status: 'SERVICE_IN_PROGRESS', partnerId: p.id });
+      expect(await prisma.user.findUnique({ where: { id: p.userId } })).toMatchObject({ role: 'CUSTOMER', roles: ['CUSTOMER'] });
+      expect(await types(p.userId, waiting.id)).toEqual(['JOB_REMOVED']);
+    }
+  });
+
+  it('two redemptions at once cannot spend the same points', async () => {
+    const rewards = new RewardsService(prisma as any);
+    const userId = await customer();
+    await prisma.pointsLedger.create({ data: { userId, points: 60, type: 'earned_referral', description: 'Test' } });
+    const results = await Promise.allSettled([1, 2, 3].map((n) => rewards.redeemReward(userId, 'rew_discount_50', `${userId}-${n}`)));
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect((await rewards.getPointsSummary(userId)).balance).toBe(10);
+  });
 });

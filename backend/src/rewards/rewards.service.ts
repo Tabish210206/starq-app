@@ -106,36 +106,36 @@ export class RewardsService {
       throw new BadRequestException(`Reward with ID '${rewardId}' not found in catalog.`);
     }
 
-    // Check active balance
-    const summary = await this.getPointsSummary(userId);
-    if (summary.balance < reward.pointsCost) {
-      throw new BadRequestException(
-        `Insufficient points balance. You need ${reward.pointsCost} points to redeem this voucher, but your active balance is ${summary.balance}.`,
-      );
-    }
-
     const effectiveIdempotencyKey =
       idempotencyKey || `redeem_${userId}_${rewardId}_${Date.now()}`;
 
-    // If an entry with this idempotencyKey already exists, prevent double deduction
-    const existingEntry = await this.prisma.pointsLedger.findFirst({
-      where: { idempotencyKey: effectiveIdempotencyKey },
-    });
-    if (existingEntry) {
-      return {
-        success: true,
-        voucherCode: `STQ-${effectiveIdempotencyKey.slice(-6).toUpperCase()}`,
-        rewardName: reward.name,
-        discountAmount: reward.discountAmount,
-        pointsDeducted: Math.abs(existingEntry.points),
-        newBalance: summary.balance,
-      };
-    }
-
     const voucherCode = `STQ-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
-    await this.prisma.$transaction(async (tx) => {
-      // Create negative points entry in PointsLedger
+    return this.prisma.$transaction(async (tx) => {
+      // One redemption at a time per user, so two taps cannot spend the same points.
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+      const { balance } = await this.getPointsSummary(userId, tx);
+
+      const existingEntry = await tx.pointsLedger.findFirst({
+        where: { idempotencyKey: effectiveIdempotencyKey, userId },
+      });
+      if (existingEntry) {
+        return {
+          success: true,
+          voucherCode: existingEntry.description?.match(/Voucher: (STQ-\w+)/)?.[1]
+            ?? `STQ-${effectiveIdempotencyKey.slice(-6).toUpperCase()}`,
+          rewardName: reward.name,
+          discountAmount: reward.discountAmount,
+          pointsDeducted: Math.abs(existingEntry.points),
+          newBalance: balance,
+        };
+      }
+      if (balance < reward.pointsCost) {
+        throw new BadRequestException(
+          `Insufficient points balance. You need ${reward.pointsCost} points to redeem this voucher, but your active balance is ${balance}.`,
+        );
+      }
+
       await tx.pointsLedger.create({
         data: {
           userId,
@@ -145,22 +145,19 @@ export class RewardsService {
           idempotencyKey: effectiveIdempotencyKey,
         },
       });
+      return {
+        success: true,
+        voucherCode,
+        rewardName: reward.name,
+        discountAmount: reward.discountAmount,
+        pointsDeducted: reward.pointsCost,
+        newBalance: (await this.getPointsSummary(userId, tx)).balance,
+      };
     });
-
-    const newSummary = await this.getPointsSummary(userId);
-
-    return {
-      success: true,
-      voucherCode,
-      rewardName: reward.name,
-      discountAmount: reward.discountAmount,
-      pointsDeducted: reward.pointsCost,
-      newBalance: newSummary.balance,
-    };
   }
 
-  async getPointsSummary(userId: string): Promise<PointsSummaryDto> {
-    const user = await this.prisma.user.findUnique({
+  async getPointsSummary(userId: string, db: Prisma.TransactionClient = this.prisma): Promise<PointsSummaryDto> {
+    const user = await db.user.findUnique({
       where: { id: userId },
       select: { id: true },
     });
@@ -168,7 +165,7 @@ export class RewardsService {
       throw new NotFoundException('User not found');
     }
 
-    const entries = await this.prisma.pointsLedger.findMany({
+    const entries = await db.pointsLedger.findMany({
       where: { userId },
       orderBy: { createdAt: 'asc' },
     });
