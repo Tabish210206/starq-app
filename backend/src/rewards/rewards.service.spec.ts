@@ -64,6 +64,7 @@ describe('RewardsModule', () => {
 
   describe('RewardsService.getPointsSummary', () => {
     it('should derive active points balance from ledger records without a separate balance column', async () => {
+      const expiresAt = new Date(Date.now() + 30 * 86_400_000);
       mockPrisma.user.findUnique.mockResolvedValue({ id: 'user-1' });
       mockPrisma.pointsLedger.findMany.mockResolvedValue([
         {
@@ -72,7 +73,7 @@ describe('RewardsModule', () => {
           points: 100,
           type: 'earned_referral',
           createdAt: new Date('2026-10-01T00:00:00Z'),
-          expiresAt: new Date('2026-12-30T00:00:00Z'),
+          expiresAt,
         },
         {
           id: 'entry-2',
@@ -93,7 +94,7 @@ describe('RewardsModule', () => {
       expect(result.balance).toBe(70);
       expect(result.expiredPointsTotal).toBe(0);
       expect(result.expiringPoints).toBe(70);
-      expect(result.expiringOn).toBe(new Date('2026-12-30T00:00:00Z').toISOString());
+      expect(result.expiringOn).toBe(expiresAt.toISOString());
     });
 
     it('should return 0 balance when user has no ledger entries', async () => {
