@@ -5,6 +5,9 @@ import { PartnerStatus, Prisma } from '@prisma/client';
 import { RewardsService } from '../rewards/rewards.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrivateStorageService } from '../storage/private-storage.service';
+import { BLOCKING_SCHEDULE_STATUSES, releasePartner } from '../assignments/scheduling';
+import { bookingNumber, CustomerEvent, notifyAdmins, notifyCustomer, notifyPartner, partnerEarningPaise } from '../notifications/booking-events';
+import { startOfIstDay } from '../common/time.util';
 import { withoutPaymentMetadata } from '../bookings/booking-payment-view';
 import { ApplyPartnerDto } from './dto/apply-partner.dto';
 import { lockAccount } from '../auth/account-deletion.service';
@@ -57,21 +60,26 @@ export class PartnersService {
       include: { user: { select: { id: true, fullName: true, phone: true, email: true } } },
     });
     if (!partner) throw new NotFoundException('Partner profile not found');
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
+    // Counts by when the wash finished; a later review also touches updatedAt.
+    const finishedToday: Prisma.BookingWhereInput = {
+      partnerId: partner.id, status: { in: ['SERVICE_COMPLETED', 'CUSTOMER_FEEDBACK_PENDING', 'COMPLETED'] },
+      history: { some: { status: 'SERVICE_COMPLETED', createdAt: { gte: startOfIstDay() } } },
+    };
     const [todayCompleted, activeCount, todayEarnings] = await Promise.all([
       this.prisma.booking.count({
-        where: { partnerId: partner.id, status: { in: ['SERVICE_COMPLETED', 'COMPLETED'] }, updatedAt: { gte: startOfDay } },
+        where: finishedToday,
       }),
       this.prisma.booking.count({
         where: { partnerId: partner.id, status: { in: ['PARTNER_ASSIGNED', 'PARTNER_ON_THE_WAY', 'PARTNER_ARRIVED', 'SERVICE_STARTED', 'SERVICE_IN_PROGRESS'] } },
       }),
       this.prisma.booking.aggregate({
         _sum: { totalAmount: true },
-        where: { partnerId: partner.id, status: { in: ['SERVICE_COMPLETED', 'COMPLETED'] }, updatedAt: { gte: startOfDay } },
+        where: finishedToday,
       }),
     ]);
-    return { ...partner, todayCompleted, activeCount, todayEarnings: todayEarnings._sum.totalAmount ?? 0 };
+    const total = todayEarnings._sum.totalAmount ?? 0;
+    const share = partnerEarningPaise(total);
+    return { ...partner, todayCompleted, activeCount, todayEarnings: share === undefined ? total : share / 100 };
   }
 
   /** Partner declines a newly assigned job: it goes back to the admin queue for re-assignment. */
@@ -86,17 +94,14 @@ export class PartnersService {
     const note = `Declined by partner${reason && reason.trim() ? `: ${reason.trim().slice(0, 200)}` : ''}`;
     await this.prisma.$transaction([
       this.prisma.booking.update({ where: { id: booking.id, partnerId: partner.id, status: booking.status }, data: { status: 'ASSIGNMENT_PENDING', partnerId: null } }),
-      this.prisma.partner.update({ where: { id: partner.id }, data: { status: 'AVAILABLE' } }),
+      releasePartner(this.prisma, partner.id, booking.id),
       this.prisma.bookingStatusHistory.create({
         data: { bookingId: booking.id, status: 'ASSIGNMENT_PENDING', notes: note, actorUserId: userId },
       }),
     ]).catch(staleJob);
-    const admins = await this.prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } });
-    for (const a of admins) {
-      await this.notifications
-        .sendNotification(a.id, 'Job declined', `A partner declined booking #${booking.id.slice(0, 8).toUpperCase()}. Please re-assign.`, 'PARTNER_DECLINED', booking.id)
-        .catch(() => undefined);
-    }
+    await notifyAdmins(this.prisma, this.notifications, 'Job declined',
+      `A partner declined booking ${bookingNumber(booking.id)}. Assign another partner.`, 'PARTNER_DECLINED', booking.id,
+      `${partner.id}:${Date.now()}`);
     return { success: true };
   }
 
@@ -216,34 +221,28 @@ export class PartnersService {
       }
     }
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const { updated, eventId } = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.booking.update({
         where: { id: bookingId, partnerId: partner.id, status: booking.status },
         data: { status },
       });
-      await tx.bookingStatusHistory.create({ data: { bookingId, status } });
+      const event = await tx.bookingStatusHistory.create({ data: { bookingId, status } });
       if (status === 'SERVICE_COMPLETED') {
         await tx.partner.update({
           where: { id: partner.id },
-          data: { status: 'AVAILABLE', totalCompletedJobs: { increment: 1 } },
+          data: { totalCompletedJobs: { increment: 1 } },
         });
-      } else if (status === 'COMPLETED') {
-        await tx.partner.update({ where: { id: partner.id }, data: { status: 'AVAILABLE' } });
+        await releasePartner(tx, partner.id, bookingId);
       }
-      return updated;
+      return { updated, eventId: event?.id ?? status };
     }).catch(staleJob);
 
     // Keep the customer informed at each step.
-    const customerMsg: Record<string, [string, string]> = {
-      PARTNER_ON_THE_WAY: ['Partner on the way', 'Your STARQ partner has started and is on the way.'],
-      PARTNER_ARRIVED: ['Partner arrived', 'Your STARQ partner has reached your location.'],
-      SERVICE_STARTED: ['Wash started', 'Your vehicle wash has started.'],
-      SERVICE_COMPLETED: ['Wash completed', 'Your vehicle is ready! Please rate your experience.'],
-    };
-    if (customerMsg[status]) {
-      await this.notifications
-        .sendNotification(booking.userId, customerMsg[status][0], customerMsg[status][1], status, booking.id)
-        .catch(() => undefined);
+    if (['PARTNER_ON_THE_WAY', 'PARTNER_ARRIVED', 'SERVICE_STARTED', 'SERVICE_COMPLETED'].includes(status)) {
+      await notifyCustomer(this.notifications, booking, { type: status, eventId } as CustomerEvent);
+    }
+    if (status === 'SERVICE_COMPLETED') {
+      await notifyPartner(this.notifications, userId, booking, 'JOB_COMPLETED', 'once', partnerEarningPaise(booking.totalAmount));
     }
 
     if (status === 'SERVICE_COMPLETED' || status === 'COMPLETED') {
@@ -268,14 +267,15 @@ export class PartnersService {
     });
     if (!partner) throw new NotFoundException('Partner profile not found');
 
-    // Find active booking
+    // Only the job being travelled to or worked on. A job that is merely assigned is not tracked.
     const activeBooking = await this.prisma.booking.findFirst({
       where: { 
         partnerId: partner.id,
         status: {
-          in: ['PARTNER_ASSIGNED', 'PARTNER_ON_THE_WAY', 'PARTNER_ARRIVED', 'SERVICE_STARTED', 'SERVICE_IN_PROGRESS']
+          in: BLOCKING_SCHEDULE_STATUSES.filter((status) => status !== 'PARTNER_ASSIGNED'),
         }
-      }
+      },
+      orderBy: { updatedAt: 'desc' },
     });
 
     if (!activeBooking) {
@@ -668,20 +668,18 @@ export class PartnersService {
     return this.getBookingPhotosStatus(userId, bookingId);
   }
 
-  async getBookingPhotoFile(user: { id: string; role?: string }, bookingId: string, filename?: string) {
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: bookingId },
-      include: { partner: true },
-    });
+  /** Photos belong to the customer, the assigned partner and admins. */
+  async assertCanViewPhotos(user: { id: string; role?: string }, bookingId: string) {
+    const booking = await this.prisma.booking.findUnique({ where: { id: bookingId }, include: { partner: true } });
     if (!booking) throw new NotFoundException('Booking not found');
-
-    const isAdmin = user.role === 'ADMIN';
-    const isCustomer = booking.userId === user.id;
-    const isPartner = booking.partner?.userId === user.id;
-
-    if (!isAdmin && !isCustomer && !isPartner) {
+    if (user.role !== 'ADMIN' && booking.userId !== user.id && booking.partner?.userId !== user.id) {
       throw new ForbiddenException('You do not have access to view photos for this booking');
     }
+    return booking;
+  }
+
+  async getBookingPhotoFile(user: { id: string; role?: string }, bookingId: string, filename?: string) {
+    const booking = await this.assertCanViewPhotos(user, bookingId);
 
     const histories = await this.prisma.bookingStatusHistory.findMany({
       where: {

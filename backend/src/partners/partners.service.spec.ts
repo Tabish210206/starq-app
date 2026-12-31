@@ -26,7 +26,8 @@ describe('PartnersService', () => {
             $transaction: jest.fn(function (this: any, work: any) { return typeof work === 'function' ? work(this) : Promise.all(work); }),
             partner: { 
               findUnique: jest.fn(),
-              update: jest.fn()
+              update: jest.fn(),
+              updateMany: jest.fn()
             },
             booking: {
               findFirst: jest.fn(),

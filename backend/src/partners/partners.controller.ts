@@ -124,14 +124,16 @@ export class PartnersController {
   }
 
   @Get('bookings/:id/photos-status')
-  getPhotosStatus(@Request() req, @Param('id') bookingId: string) {
+  async getPhotosStatus(@Request() req, @Param('id') bookingId: string) {
+    await this.partnersService.assertCanViewPhotos(req.user, bookingId);
     return this.partnersService.getBookingPhotosStatus(bookingId);
   }
 
   @UseGuards(RolesGuard)
   @Roles('PARTNER')
   @Get('bookings/:id/before-photo-status')
-  getBeforePhotoStatus(@Request() req, @Param('id') bookingId: string) {
+  async getBeforePhotoStatus(@Request() req, @Param('id') bookingId: string) {
+    await this.partnersService.assertCanViewPhotos(req.user, bookingId);
     return this.partnersService.getBeforeServicePhotoStatus(req.user.id, bookingId);
   }
 
@@ -151,9 +153,11 @@ export class PartnersController {
 
   @Get('bookings/:id/before-photo')
   async getBeforePhoto(
+    @Request() req,
     @Param('id') bookingId: string,
     @Res() res: Response,
   ) {
+    await this.partnersService.assertCanViewPhotos(req.user, bookingId);
     const photo = await this.partnersService.getBeforeServicePhotoFile(bookingId);
     res.setHeader('Content-Type', photo.mimeType);
     res.setHeader('Cache-Control', 'private, no-store, max-age=0');

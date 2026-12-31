@@ -24,7 +24,7 @@ export class ReviewsService {
       throw new BadRequestException('Rating must be an integer between 1 and 5');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const lockedBooking = await tx.$queryRaw<any[]>`
         SELECT id, "userId", "partnerId", status
         FROM "Booking"
@@ -107,6 +107,14 @@ export class ReviewsService {
         reviewCount,
       };
     });
+
+    // The review closes the booking, which is what makes a referral reward due.
+    try {
+      await this.rewardsService?.awardReferralRewardIfEligible(dto.bookingId);
+    } catch (err: any) {
+      console.warn('Referral reward check error on review:', err?.message || err);
+    }
+    return result;
   }
 
   async getPartnerReviews(partnerIdOrUserId: string) {
@@ -211,9 +219,12 @@ export class ReviewsService {
     });
   }
 
-  async getBookingReview(bookingId: string) {
+  async getBookingReview(user: { id: string; role?: string }, bookingId: string) {
     const review = await this.prisma.review.findFirst({
-      where: { bookingId },
+      where: {
+        bookingId,
+        ...(user.role === 'ADMIN' ? {} : { booking: { OR: [{ userId: user.id }, { partner: { userId: user.id } }] } }),
+      },
     });
     return {
       isReviewed: !!review,

@@ -23,6 +23,7 @@ describe('PartnersService - Vehicle Photos & Lifecycle Verification', () => {
       partner: {
         findUnique: jest.fn(),
         update: jest.fn(),
+        updateMany: jest.fn(),
       },
       booking: {
         findFirst: jest.fn(),

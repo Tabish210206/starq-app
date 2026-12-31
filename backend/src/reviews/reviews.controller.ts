@@ -28,8 +28,8 @@ export class ReviewsController {
   }
 
   @Get('booking/:bookingId')
-  getBookingReview(@Param('bookingId') bookingId: string) {
-    return this.reviewsService.getBookingReview(bookingId);
+  getBookingReview(@Request() req, @Param('bookingId') bookingId: string) {
+    return this.reviewsService.getBookingReview(req.user, bookingId);
   }
 
   @Get('me')
