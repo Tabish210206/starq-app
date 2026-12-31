@@ -11,6 +11,9 @@ class ApiClient {
 
   late final Dio dio;
 
+  /// Called when the server rejects the token this app sent.
+  void Function()? onUnauthorized;
+
   void configure() {
     dio.options.baseUrl = EnvConfig.apiBaseUrl;
   }
@@ -77,6 +80,9 @@ class ApiClient {
             }
           }
 
+          if (error.response?.statusCode == 401 && error.requestOptions.headers['Authorization'] != null) {
+            onUnauthorized?.call();
+          }
           final mappedError = _mapDioError(error);
           return handler.reject(
             DioException(

@@ -439,7 +439,7 @@ class AuthProvider extends ChangeNotifier {
     _setError(null);
     try {
       await _apiClient.delete('/auth/me');
-      await logout();
+      await _clearSession(); // The server has already removed this phone's push token.
       return true;
     } on DioException catch (e) {
       _setError(e.response?.data['message'] ?? 'Failed to delete account');
@@ -452,7 +452,26 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  /// Runs while the session is still valid, to detach this phone from the account.
+  Future<void> Function()? beforeLogout;
+
+  /// The server rejected the saved session (it lasts 7 days). Sends the user to sign in again.
+  Future<void> expireSession() async {
+    if (_currentUser == null || _isExpiring) return;
+    _isExpiring = true;
+    await _clearSession();
+    _isExpiring = false;
+    _setError('Session expired. Please sign in again.');
+  }
+
+  bool _isExpiring = false;
+
   Future<void> logout() async {
+    if (_currentUser != null) await beforeLogout?.call();
+    await _clearSession();
+  }
+
+  Future<void> _clearSession() async {
     if (_googleInit != null) {
       try {
         await GoogleSignIn.instance.signOut();
@@ -474,5 +493,4 @@ class AuthProvider extends ChangeNotifier {
     _isServerUnavailable = false;
     notifyListeners();
   }
-
 }
