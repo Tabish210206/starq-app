@@ -134,6 +134,16 @@ export class AdminController {
     return this.adminService.reassignPartner(id, partnerId);
   }
 
+  @Patch('bookings/:id/reschedule')
+  async rescheduleBooking(@Param('id') id: string, @Body('scheduledAt') scheduledAt: string) {
+    return this.adminService.rescheduleBooking(id, scheduledAt);
+  }
+
+  @Patch('bookings/:id/complete')
+  async completeBooking(@Param('id') id: string) {
+    return this.adminService.completeBooking(id);
+  }
+
   @Patch('bookings/:id/cancel')
   async cancelBooking(@Param('id') id: string) {
     return this.adminService.cancelBooking(id);

@@ -9,37 +9,19 @@ import { generateRandomReferralCode } from '../rewards/referral-code.util';
 import { ApplicationStatus, BookingStatus } from '@prisma/client';
 import { PrivateStorageService } from '../storage/private-storage.service';
 import * as bcrypt from 'bcryptjs';
-import { calculatePriority } from '../common/time.util';
-import { unpaidStatuses } from '../bookings/booking-payment-view';
+import { calculatePriority, startOfIstDay } from '../common/time.util';
+import { adminActions, bookingPaymentStatus, unpaidStatuses } from '../bookings/booking-payment-view';
+import {
+  BLOCKING_SCHEDULE_STATUSES, findScheduleConflict, getSchedulingBufferMinutes, releasePartner, servesArea,
+} from '../assignments/scheduling';
+import { bookingNumber, notifyCustomer, notifyPartner, partnerEarningPaise, slotText } from '../notifications/booking-events';
+import { RewardsService } from '../rewards/rewards.service';
 import { lockBooking } from '../bookings/booking-lock';
 import { razorpayClient } from '../payments/razorpay.config';
 
 
 export const REQUEST_STATUSES = ['CONFIRMED', 'ASSIGNMENT_PENDING'];
 export const ACTIVE_STATUSES = ['PARTNER_ASSIGNED', 'PARTNER_ON_THE_WAY', 'PARTNER_ARRIVED', 'SERVICE_STARTED', 'SERVICE_IN_PROGRESS'];
-export const BLOCKING_SCHEDULE_STATUSES = [
-  'PARTNER_ASSIGNED',
-  'PARTNER_ON_THE_WAY',
-  'PARTNER_ARRIVED',
-  'SERVICE_STARTED',
-  'SERVICE_IN_PROGRESS',
-];
-
-export function getSchedulingBufferMinutes(): number {
-  const envVal = process.env.PARTNER_SCHEDULING_BUFFER_MINUTES;
-  if (!envVal) return 30;
-  const parsed = parseInt(envVal, 10);
-  return isNaN(parsed) || parsed < 0 ? 30 : parsed;
-}
-
-export function computeBookingDurationMinutes(booking: {
-  items?: Array<{ serviceVariant?: { durationMins?: number | null } | null }>;
-}): number {
-  if (!booking.items || booking.items.length === 0) return 30;
-  const total = booking.items.reduce((sum, it) => sum + (it.serviceVariant?.durationMins ?? 30), 0);
-  return total > 0 ? total : 30;
-}
-
 @Injectable()
 export class AdminService {
   private readonly logger = new Logger(AdminService.name);
@@ -49,11 +31,13 @@ export class AdminService {
     private notificationsService: NotificationsService,
     @Optional() private complaintsService?: ComplaintsService,
     @Optional() private storageService?: PrivateStorageService,
+    @Optional() private rewardsService?: RewardsService,
   ) {}
 
   async getStats() {
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
+    const startOfDay = startOfIstDay();
+    // Extra or mismatched charges are owed back to the customer, so they are not revenue.
+    const earned = { status: 'captured', reconciliationReason: null, booking: { status: { not: 'REFUND_PENDING' as const } } };
 
     const [total, requests, active, completed, pendingPayment, openComplaints, partnersAvailable, partnersTotal, todayRevenue, totalRevenue, todayBookings] =
       await Promise.all([
@@ -65,8 +49,8 @@ export class AdminService {
         this.prisma.complaint.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } }),
         this.prisma.partner.count({ where: { status: 'AVAILABLE', isActive: true } }),
         this.prisma.partner.count(),
-        this.prisma.payment.aggregate({ _sum: { amount: true }, where: { status: 'captured', updatedAt: { gte: startOfDay } } }),
-        this.prisma.payment.aggregate({ _sum: { amount: true }, where: { status: 'captured' } }),
+        this.prisma.payment.aggregate({ _sum: { amount: true }, where: { ...earned, createdAt: { gte: startOfDay } } }),
+        this.prisma.payment.aggregate({ _sum: { amount: true }, where: earned }),
         this.prisma.booking.count({ where: { createdAt: { gte: startOfDay }, status: { notIn: ['DRAFT'] } } }),
       ]);
 
@@ -236,14 +220,18 @@ export class AdminService {
         vehicle: true,
         address: true,
         partner: { include: { user: { select: { id: true, fullName: true, phone: true } } } },
-        payments: { select: { id: true, status: true, amount: true, provider: true, reconciliationReason: true } },
+        payments: { select: {
+          id: true, status: true, amount: true, amountPaise: true, capturedAmountPaise: true, provider: true, reconciliationReason: true,
+        } },
       },
       orderBy: status === 'requests' ? { scheduledAt: 'asc' } : { createdAt: 'desc' },
-      take,
-      skip,
+      take: Math.min(Math.max(Number.isInteger(take) ? take : 50, 1), 200),
+      skip: Math.max(Number.isInteger(skip) ? skip : 0, 0),
     });
     return bookings.map((b) => ({
       ...b,
+      paymentStatus: bookingPaymentStatus(b),
+      adminActions: adminActions(b),
       orderNumber: (b as any).bookingNumber || `STQ-${b.id.substring(0, 8).toUpperCase()}`,
       bookingNumber: (b as any).bookingNumber || `STQ-${b.id.substring(0, 8).toUpperCase()}`,
     }));
@@ -267,6 +255,8 @@ export class AdminService {
     if (!booking) throw new NotFoundException('Booking not found');
     return {
       ...booking,
+      paymentStatus: bookingPaymentStatus({ ...booking, payments: booking.payments ?? [] }),
+      adminActions: adminActions(booking),
       orderNumber: (booking as any).bookingNumber || `STQ-${booking.id.substring(0, 8).toUpperCase()}`,
       bookingNumber: (booking as any).bookingNumber || `STQ-${booking.id.substring(0, 8).toUpperCase()}`,
     };
@@ -274,24 +264,14 @@ export class AdminService {
 
   async getPartners(bookingId?: string) {
     let targetBooking: any = null;
-    let targetStartMs = 0;
-    let targetEndMs = 0;
     const bufferMins = getSchedulingBufferMinutes();
 
     if (bookingId) {
       targetBooking = await this.prisma.booking.findUnique({
         where: { id: bookingId },
-        include: {
-          items: {
-            include: { serviceVariant: true },
-          },
-        },
+        include: { address: true, items: { include: { serviceVariant: true } } },
       });
-      if (targetBooking) {
-        const targetDurationMins = computeBookingDurationMinutes(targetBooking);
-        targetStartMs = new Date(targetBooking.scheduledAt).getTime();
-        targetEndMs = targetStartMs + (targetDurationMins + bufferMins) * 60000;
-      }
+      if (!targetBooking) throw new NotFoundException('Booking not found');
     }
 
     const partners = await this.prisma.partner.findMany({
@@ -322,7 +302,7 @@ export class AdminService {
       orderBy: { createdAt: 'desc' },
     });
 
-    return partners.map((p) => {
+    const listed = partners.map((p) => {
       let isAvailableForSlot = true;
       let conflictReason: string | null = null;
 
@@ -333,31 +313,10 @@ export class AdminService {
         isAvailableForSlot = false;
         conflictReason = `Partner application is ${p.user.partnerApplication.status.replace(/_/g, ' ').toLowerCase()}`;
       } else if (targetBooking) {
-        for (const eb of p.bookings) {
-          if (eb.id === targetBooking.id) continue;
-
-          const ebDurationMins = computeBookingDurationMinutes(eb);
-          const ebStartMs = new Date(eb.scheduledAt).getTime();
-          const ebEndMs = ebStartMs + (ebDurationMins + bufferMins) * 60000;
-
-          if (targetStartMs < ebEndMs && ebStartMs < targetEndMs) {
-            isAvailableForSlot = false;
-            const ebNumber = `STQ-${eb.id.substring(0, 8).toUpperCase()}`;
-            const timeStr = new Date(ebStartMs).toLocaleTimeString('en-IN', {
-              hour: '2-digit',
-              minute: '2-digit',
-              hour12: true,
-              timeZone: 'Asia/Kolkata',
-            });
-            const endStr = new Date(ebEndMs).toLocaleTimeString('en-IN', {
-              hour: '2-digit',
-              minute: '2-digit',
-              hour12: true,
-              timeZone: 'Asia/Kolkata',
-            });
-            conflictReason = `Conflict with ${ebNumber} (${timeStr} - ${endStr} IST)`;
-            break;
-          }
+        const conflict = findScheduleConflict(targetBooking, p.bookings, bufferMins);
+        if (conflict) {
+          isAvailableForSlot = false;
+          conflictReason = `Busy with ${bookingNumber(conflict.booking.id)}, ${slotText(new Date(conflict.startMs))} to ${slotText(new Date(conflict.endMs))}`;
         }
       }
 
@@ -365,8 +324,15 @@ export class AdminService {
         ...p,
         isAvailableForSlot,
         conflictReason,
+        coversArea: servesArea(p.serviceArea, targetBooking?.address),
+        isCurrentPartner: !!targetBooking && targetBooking.partnerId === p.id,
       };
     });
+    if (!targetBooking) return listed;
+    // Partners who are free, nearby and online come first.
+    const rank = (p: (typeof listed)[number]) =>
+      (p.isAvailableForSlot ? 4 : 0) + (p.coversArea ? 2 : 0) + (p.status !== 'OFFLINE' ? 1 : 0);
+    return listed.sort((a, b) => rank(b) - rank(a));
   }
 
   async getPartnerDetails(id: string) {
@@ -381,48 +347,24 @@ export class AdminService {
     return partner;
   }
 
-  assertNoScheduleConflict(
-    partnerId: string,
-    targetBooking: {
-      id: string;
-      scheduledAt: Date | string;
-      items?: Array<{ serviceVariant?: { durationMins?: number | null } | null }>;
-    },
-    existingBookings: Array<{
-      id: string;
-      scheduledAt: Date | string;
-      status: string;
-      items?: Array<{ serviceVariant?: { durationMins?: number | null } | null }>;
-    }>,
+  private assertNoScheduleConflict(
+    targetBooking: Parameters<typeof findScheduleConflict>[0],
+    existingBookings: Parameters<typeof findScheduleConflict>[1],
     bufferMins: number,
   ) {
-    const targetDurationMins = computeBookingDurationMinutes(targetBooking);
-    const targetStartMs = new Date(targetBooking.scheduledAt).getTime();
-    const targetEndMs = targetStartMs + (targetDurationMins + bufferMins) * 60000;
-
-    for (const eb of existingBookings) {
-      if (eb.id === targetBooking.id) continue;
-      if (!BLOCKING_SCHEDULE_STATUSES.includes(eb.status)) continue;
-
-      const ebDurationMins = computeBookingDurationMinutes(eb);
-      const ebStartMs = new Date(eb.scheduledAt).getTime();
-      const ebEndMs = ebStartMs + (ebDurationMins + bufferMins) * 60000;
-
-      if (targetStartMs < ebEndMs && ebStartMs < targetEndMs) {
-        const ebNumber = `STQ-${eb.id.substring(0, 8).toUpperCase()}`;
-        const ebStartIso = new Date(ebStartMs).toISOString();
-        const ebEndIso = new Date(ebEndMs).toISOString();
-        throw new ConflictException(
-          `Partner already has booking ${ebNumber} scheduled from ${ebStartIso} to ${ebEndIso} (including ${bufferMins}m buffer). Cannot double-book partner.`,
-        );
-      }
+    const conflict = findScheduleConflict(targetBooking, existingBookings, bufferMins);
+    if (conflict) {
+      throw new ConflictException(
+        `Partner already has booking ${bookingNumber(conflict.booking.id)} from ${slotText(new Date(conflict.startMs))} to ` +
+        `${slotText(new Date(conflict.endMs))} (including ${bufferMins} min travel time). Choose another partner or time.`,
+      );
     }
   }
 
   async manualAssignPartner(bookingId: string, partnerId: string) {
     const bufferMins = getSchedulingBufferMinutes();
 
-    const assignedBooking = await this.prisma.$transaction(async (tx) => {
+    const { booking, partnerUserId, eventId } = await this.prisma.$transaction(async (tx) => {
       await lockBooking(tx, bookingId);
       // 1. Concurrency guard: Row lock on partner row to serialize concurrent assignments to this partner
       if (typeof tx.$queryRaw === 'function') {
@@ -447,7 +389,7 @@ export class AdminService {
         throw new BadRequestException(`Cannot assign partner to a booking in ${booking.status} state.`);
       }
       if (new Date(booking.scheduledAt).getTime() <= Date.now()) {
-        throw new BadRequestException('Cannot assign a partner to a booking whose scheduled start time has already passed.');
+        throw new BadRequestException('Cannot assign a partner to a booking whose scheduled start time has already passed. Reschedule it first.');
       }
 
       // 3. Fetch partner with user and application
@@ -480,7 +422,7 @@ export class AdminService {
       });
 
       // 5. Assert no schedule conflicts
-      this.assertNoScheduleConflict(partner.id, booking, existingBookings, bufferMins);
+      this.assertNoScheduleConflict(booking, existingBookings, bufferMins);
 
       // 6. Update booking & history
       await tx.booking.update({
@@ -496,35 +438,15 @@ export class AdminService {
         });
       }
 
-      await tx.bookingStatusHistory.create({
+      const event = await tx.bookingStatusHistory.create({
         data: { bookingId: booking.id, status: 'PARTNER_ASSIGNED', notes: 'Manually assigned by Admin' },
       });
 
-      return booking;
+      return { booking, partnerUserId: partner.userId, eventId: event.id };
     });
 
-    // 7. Send notifications asynchronously outside transaction
-    try {
-      const partner = await this.prisma.partner.findUnique({ where: { id: partnerId } });
-      if (partner) {
-        await this.notificationsService.sendNotification(
-          partner.userId,
-          'New Job Assigned',
-          'An admin assigned a job to you.',
-          'PARTNER_ASSIGNED',
-          bookingId,
-        );
-      }
-      await this.notificationsService.sendNotification(
-        assignedBooking.userId,
-        'Partner Assigned',
-        'A partner has been assigned to your booking.',
-        'PARTNER_ASSIGNED',
-        bookingId,
-      );
-    } catch (err: any) {
-      this.logger.warn(`Failed to dispatch notification on assignment: ${err?.message || err}`);
-    }
+    await notifyPartner(this.notificationsService, partnerUserId, booking, 'JOB_ASSIGNED', eventId);
+    await notifyCustomer(this.notificationsService, booking, { type: 'PARTNER_ASSIGNED', eventId });
 
     return this.getBookingDetails(bookingId);
   }
@@ -532,7 +454,7 @@ export class AdminService {
   async reassignPartner(bookingId: string, newPartnerId: string) {
     const bufferMins = getSchedulingBufferMinutes();
 
-    const reassignedBooking = await this.prisma.$transaction(async (tx) => {
+    const { booking, partnerUserId, oldPartnerUserId, eventId } = await this.prisma.$transaction(async (tx) => {
       await lockBooking(tx, bookingId);
       // 1. Concurrency guard: Row lock on new partner
       if (typeof tx.$queryRaw === 'function') {
@@ -546,11 +468,7 @@ export class AdminService {
       // 2. Fetch booking with items & variants
       const booking = await tx.booking.findUnique({
         where: { id: bookingId },
-        include: {
-          items: {
-            include: { serviceVariant: true },
-          },
-        },
+        include: { partner: { select: { userId: true } }, items: { include: { serviceVariant: true } } },
       });
       if (!booking) throw new NotFoundException('Booking not found');
 
@@ -558,8 +476,8 @@ export class AdminService {
       if (!activeStates.includes(booking.status)) {
         throw new BadRequestException(`Cannot reassign booking in ${booking.status} state.`);
       }
-      if (new Date(booking.scheduledAt).getTime() <= Date.now()) {
-        throw new BadRequestException('Cannot assign a partner to a booking whose scheduled start time has already passed.');
+      if (booking.partnerId === newPartnerId) {
+        throw new BadRequestException('This partner already has the job. Choose a different partner.');
       }
 
       // 3. Fetch new partner with user and application
@@ -592,7 +510,7 @@ export class AdminService {
       });
 
       // 5. Assert no schedule conflicts for new partner
-      this.assertNoScheduleConflict(newPartner.id, booking, existingBookings, bufferMins);
+      this.assertNoScheduleConflict(booking, existingBookings, bufferMins);
 
       const oldPartnerId = booking.partnerId;
 
@@ -609,77 +527,108 @@ export class AdminService {
         });
       }
 
-      await tx.bookingStatusHistory.create({
+      const event = await tx.bookingStatusHistory.create({
         data: { bookingId: booking.id, status: 'PARTNER_ASSIGNED', notes: 'Reassigned by Admin' },
       });
 
-      // If old partner has no other active jobs, restore to AVAILABLE
-      if (oldPartnerId && oldPartnerId !== newPartner.id) {
-        const remainingActive = await tx.booking.count({
-          where: {
-            partnerId: oldPartnerId,
-            id: { not: booking.id },
-            status: { in: BLOCKING_SCHEDULE_STATUSES as any },
-          },
-        });
-        if (remainingActive === 0) {
-          const oldPartner = await tx.partner.findUnique({ where: { id: oldPartnerId } });
-          if (oldPartner && oldPartner.status !== 'OFFLINE') {
-            await tx.partner.update({
-              where: { id: oldPartnerId },
-              data: { status: 'AVAILABLE' },
-            });
-          }
-        }
-      }
-
-      return { booking, oldPartnerId };
+      if (oldPartnerId) await releasePartner(tx, oldPartnerId, booking.id);
+      return { booking, partnerUserId: newPartner.userId, oldPartnerUserId: booking.partner?.userId, eventId: event.id };
     });
 
-    // 7. Send notifications
-    try {
-      const newPartner = await this.prisma.partner.findUnique({ where: { id: newPartnerId } });
-      if (newPartner) {
-        await this.notificationsService.sendNotification(
-          newPartner.userId,
-          'New Job Assigned',
-          'An admin assigned a job to you.',
-          'PARTNER_ASSIGNED',
-          bookingId,
-        );
-      }
-      await this.notificationsService.sendNotification(
-        reassignedBooking.booking.userId,
-        'Partner Assigned',
-        'A new partner has been assigned to your booking.',
-        'PARTNER_ASSIGNED',
-        bookingId,
-      );
-
-      if (reassignedBooking.oldPartnerId) {
-        const oldPartner = await this.prisma.partner.findUnique({ where: { id: reassignedBooking.oldPartnerId } });
-        if (oldPartner) {
-          await this.notificationsService.sendNotification(
-            oldPartner.userId,
-            'Job Reassigned',
-            'A job assigned to you was reassigned.',
-            'BOOKING_CANCELLED',
-            bookingId,
-          );
-        }
-      }
-    } catch (err: any) {
-      this.logger.warn(`Failed to dispatch notification on reassignment: ${err?.message || err}`);
+    await notifyPartner(this.notificationsService, partnerUserId, booking, 'JOB_ASSIGNED', eventId);
+    await notifyCustomer(this.notificationsService, booking, { type: 'PARTNER_ASSIGNED', eventId });
+    if (oldPartnerUserId) {
+      await notifyPartner(this.notificationsService, oldPartnerUserId, booking, 'JOB_REMOVED', eventId);
     }
 
     return this.getBookingDetails(bookingId);
   }
 
-  async cancelBooking(bookingId: string) {
-    const { booking, newStatus } = await this.prisma.$transaction(async (tx) => {
+  /** Moves a booking that has not started. A partner already on the job keeps it, if they are free then. */
+  async rescheduleBooking(bookingId: string, scheduledAt: string) {
+    const when = new Date(scheduledAt);
+    if (typeof scheduledAt !== 'string' || isNaN(when.getTime())) throw new BadRequestException('Choose a valid date and time');
+    if (when.getTime() <= Date.now()) throw new BadRequestException('Choose a time in the future');
+
+    const { booking, eventId } = await this.prisma.$transaction(async (tx) => {
       await lockBooking(tx, bookingId);
       const booking = await tx.booking.findUnique({
-        where: { id: bookingId }, include: { payments: true },
+        where: { id: bookingId },
+        include: { partner: { select: { userId: true } }, items: { include: { serviceVariant: true } } },
+      });
+      if (!booking) throw new NotFoundException('Booking not found');
+      if (![...REQUEST_STATUSES, 'PARTNER_ASSIGNED'].includes(booking.status)) {
+        throw new BadRequestException(`Cannot reschedule a booking in ${booking.status} state.`);
+      }
+      if (booking.partnerId) {
+        await tx.$queryRaw`SELECT id FROM "Partner" WHERE id = ${booking.partnerId} FOR UPDATE`;
+        const jobs = await tx.booking.findMany({
+          where: { partnerId: booking.partnerId, id: { not: bookingId }, status: { in: BLOCKING_SCHEDULE_STATUSES } },
+          include: { items: { include: { serviceVariant: true } } },
+        });
+        this.assertNoScheduleConflict({ ...booking, scheduledAt: when }, jobs, getSchedulingBufferMinutes());
+      }
+      await tx.booking.update({ where: { id: bookingId }, data: { scheduledAt: when } });
+      const event = await tx.bookingStatusHistory.create({
+        data: { bookingId, status: booking.status, notes: `Rescheduled by Admin to ${slotText(when)}` },
+      });
+      return { booking: { ...booking, scheduledAt: when }, eventId: event.id };
+    });
+
+    await notifyCustomer(this.notificationsService, booking, { type: 'RESCHEDULED', eventId });
+    if (booking.partner) {
+      await notifyPartner(this.notificationsService, booking.partner.userId, booking, 'JOB_RESCHEDULED', eventId);
+    }
+    return this.getBookingDetails(bookingId);
+  }
+
+  /**
+   * Finishes a job the partner could not finish in their app, or closes a finished one.
+   * The admin takes responsibility here, so the two-photo rule does not apply.
+   */
+  async completeBooking(bookingId: string) {
+    const { booking, status, eventId } = await this.prisma.$transaction(async (tx) => {
+      await lockBooking(tx, bookingId);
+      const booking = await tx.booking.findUnique({
+        where: { id: bookingId }, include: { partner: { select: { userId: true } } },
+      });
+      if (!booking) throw new NotFoundException('Booking not found');
+      const finishing = ['PARTNER_ARRIVED', 'SERVICE_STARTED', 'SERVICE_IN_PROGRESS'].includes(booking.status);
+      if (!finishing && !['SERVICE_COMPLETED', 'CUSTOMER_FEEDBACK_PENDING'].includes(booking.status)) {
+        throw new BadRequestException(`Cannot complete a booking in ${booking.status} state.`);
+      }
+      const status: BookingStatus = finishing ? 'SERVICE_COMPLETED' : 'COMPLETED';
+      await tx.booking.update({ where: { id: bookingId }, data: { status } });
+      const event = await tx.bookingStatusHistory.create({
+        data: { bookingId, status, notes: finishing ? 'Marked complete by Admin' : 'Closed by Admin' },
+      });
+      if (finishing && booking.partnerId) {
+        await tx.partner.update({ where: { id: booking.partnerId }, data: { totalCompletedJobs: { increment: 1 } } });
+        await releasePartner(tx, booking.partnerId, bookingId);
+      }
+      return { booking, status, eventId: event.id };
+    });
+
+    if (status === 'SERVICE_COMPLETED') {
+      await notifyCustomer(this.notificationsService, booking, { type: 'SERVICE_COMPLETED', eventId });
+      if (booking.partner) {
+        await notifyPartner(this.notificationsService, booking.partner.userId, booking, 'JOB_COMPLETED', 'once', partnerEarningPaise(booking.totalAmount));
+      }
+    }
+    try {
+      await this.rewardsService?.awardBookingCompletionPoints(bookingId);
+      await this.rewardsService?.awardReferralRewardIfEligible(bookingId);
+    } catch (error) {
+      this.logger.warn(`Rewards were not added for booking ${bookingId}: ${error}`);
+    }
+    return this.getBookingDetails(bookingId);
+  }
+
+  async cancelBooking(bookingId: string) {
+    const { booking, newStatus, eventId } = await this.prisma.$transaction(async (tx) => {
+      await lockBooking(tx, bookingId);
+      const booking = await tx.booking.findUnique({
+        where: { id: bookingId }, include: { payments: true, partner: { select: { userId: true } } },
       });
       if (!booking) throw new NotFoundException('Booking not found');
 
@@ -689,24 +638,23 @@ export class AdminService {
         throw new BadRequestException(`Cannot cancel booking in ${booking.status} state.`);
       }
 
-      const newStatus = booking.payments.some((p) => p.status === 'captured') ? 'REFUND_PENDING' : 'CANCELLED';
+      const newStatus = booking.payments.some((p) => p.status === 'captured') ? 'REFUND_PENDING' as const : 'CANCELLED' as const;
       await tx.booking.update({ where: { id: booking.id }, data: { status: newStatus } });
-      await tx.bookingStatusHistory.create({
+      const event = await tx.bookingStatusHistory.create({
         data: { bookingId: booking.id, status: newStatus, notes: 'Cancelled by Admin' },
       });
-      if (booking.partnerId) {
-        await tx.partner.update({ where: { id: booking.partnerId }, data: { status: 'AVAILABLE' } });
-      }
-      return { booking, newStatus };
+      if (booking.partnerId) await releasePartner(tx, booking.partnerId, booking.id);
+      return { booking, newStatus, eventId: event.id };
     });
 
-    await this.notificationsService.sendNotification(booking.userId, 'Booking Cancelled', `Your booking has been ${newStatus.replace('_', ' ').toLowerCase()}.`, newStatus, booking.id);
-
-    if (booking.partnerId) {
-      const partner = await this.prisma.partner.findUnique({ where: { id: booking.partnerId } });
-      if (partner) {
-        await this.notificationsService.sendNotification(partner.userId, 'Job Cancelled', 'An assigned job was cancelled.', 'BOOKING_CANCELLED', booking.id);
-      }
+    await this.rewardsService?.refundBookingPoints(booking.userId, booking.id)
+      .catch((error: unknown) => this.logger.warn(`Points were not returned for booking ${booking.id}: ${error}`));
+    const amountPaise = booking.payments.filter((p) => p.status === 'captured')
+      .reduce((sum, p) => sum + (p.capturedAmountPaise ?? p.amountPaise), 0);
+    await notifyCustomer(this.notificationsService, booking,
+      newStatus === 'REFUND_PENDING' ? { type: newStatus, eventId, amountPaise } : { type: newStatus, eventId });
+    if (booking.partner) {
+      await notifyPartner(this.notificationsService, booking.partner.userId, booking, 'JOB_CANCELLED', eventId);
     }
 
     return this.getBookingDetails(booking.id);
@@ -780,11 +728,7 @@ export class AdminService {
     });
 
     if (updated) {
-      await this.notificationsService.sendNotification(
-        payment.booking.userId, 'Refund processed',
-        'Razorpay processed a refund to your original payment method. Your bank may take longer to show it.',
-        'REFUNDED', bookingId,
-      ).catch((error: unknown) => this.logger.warn(`Refund notification failed for ${bookingId}: ${error}`));
+      await notifyCustomer(this.notificationsService, payment.booking, { type: 'REFUNDED', paymentId, amountPaise: capturedPaise });
     }
     return this.getBookingDetails(bookingId);
   }
@@ -987,7 +931,7 @@ export class AdminService {
       }),
       this.prisma.user.update({
         where: { id: application.userId },
-        data: { role: 'CUSTOMER' },
+        data: { role: 'CUSTOMER', roles: (application.user.roles ?? []).filter((role) => role !== 'PARTNER') },
       }),
     ]);
 

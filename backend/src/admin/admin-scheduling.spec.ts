@@ -28,6 +28,7 @@ describe('AdminService - Partner Scheduling Constraints (Phase 1)', () => {
         findMany: jest.fn(),
         findUnique: jest.fn(),
         update: jest.fn(),
+        updateMany: jest.fn(),
       },
       bookingStatusHistory: {
         create: jest.fn(),

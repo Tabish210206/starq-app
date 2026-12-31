@@ -5,9 +5,10 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { ComplaintsModule } from '../complaints/complaints.module';
 import { StorageModule } from '../storage/storage.module';
+import { RewardsModule } from '../rewards/rewards.module';
 
 @Module({
-  imports: [PrismaModule, NotificationsModule, ComplaintsModule, StorageModule],
+  imports: [PrismaModule, NotificationsModule, ComplaintsModule, StorageModule, RewardsModule],
   controllers: [AdminController],
   providers: [AdminService],
 })
