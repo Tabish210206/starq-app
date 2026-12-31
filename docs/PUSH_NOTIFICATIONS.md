@@ -1,34 +1,24 @@
-# Push Notifications (Phase 11)
+# Notifications
 
-## Overview
-Phase 11 implements Firebase Cloud Messaging (FCM) to trigger critical lifecycle events natively on Customer and Partner devices.
+One call, `NotificationsService.sendNotification`, saves the message in the app's list and then tries push, SMS and email. It never throws, so a provider that is down cannot fail a booking or payment. Booking wording and channels live in `backend/src/notifications/booking-events.ts`.
 
-## Architecture
-- **Firebase Admin SDK (Backend):** NestJS handles all push notification delivery securely via `firebase-admin`. No secret keys are stored in the Flutter codebase or version control.
-- **`Notification` Model:** Each pushed notification is mirrored to PostgreSQL so users have a persistent inbox (with read/unread state tracking).
-- **`DeviceToken` Model:** Users' FCM tokens are securely managed, registered via `POST /notifications/device-token`, and auto-cleaned if a push fails due to an invalid or stale token.
+## Channels
+| Channel | Used for | Off unless |
+|---|---|---|
+| In-app list (`Notification`) | Everything | Always on |
+| Push (`push.provider.ts`) | Everything | `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` |
+| SMS (`booking-sms.provider.ts`) | Customer: confirmed, partner assigned, on the way, completed, rescheduled, cancelled, refunded | `DIOTP_API_KEY` and all of `BOOKING_SMS_URL`, `BOOKING_SMS_TEMPLATE_ID`, `BOOKING_SMS_SENDER_ID` |
+| Email (`mail.provider.ts`) | Same as SMS, if the customer has a real email address | `SMTP_HOST` and `MAIL_FROM` (`SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` as the provider needs) |
 
-## Trigger Points
-- **Payment Captured / Booking Confirmed:** Customer receives a push confirming payment.
-- **Partner Assigned:** 
-  - Partner receives a "New Job Assigned" notification.
-  - Customer receives a "Partner Assigned" notification.
-- *Additional hooks can be freely added inside `partners.service.ts` or `bookings.service.ts` using `this.notificationsService.sendNotification(userId, title, body, type, bookingId)`*.
+## Once only
+`Notification.dedupeKey` is unique, and saving the row is the claim to send. A repeated webhook, a second verify call or two servers racing send nothing extra. A replay within 24 hours of payment sends a confirmation that was lost because the server stopped.
 
-## Flutter Integration
-- Flutter requests permissions natively using `firebase_messaging`.
-- It fetches the device token via `FirebaseMessaging.instance.getToken()` and transmits it to the backend `POST /notifications/device-token` upon authentication.
-- Deep-linking can be handled naturally since the `bookingId` is transmitted inside the FCM data payload.
+## Endpoints
+- `GET /notifications`, `PATCH /notifications/:id/read`, `PATCH /notifications/read-all`
+- `POST /notifications/device-token` `{ token, platform }` after sign-in, `DELETE /notifications/device-token` `{ token }` before sign-out. Tokens that Firebase rejects are deleted.
 
-## Idempotency & Safety
-- **Duplicate Protection:** The `NotificationsService` natively guards against firing the exact same notification type for the exact same booking within a 5-minute window. This stops rapid re-clicks from spamming devices.
-- **Token Cleanup:** Dead tokens are immediately purged from Postgres.
-
-## Production Setup
-For notifications to reach physical devices:
-1. Ensure your Firebase Project is configured for iOS (APNs) and Android.
-2. In the backend server `.env`, set:
-   - `FIREBASE_PROJECT_ID="your-project-id"`
-   - `FIREBASE_CLIENT_EMAIL="firebase-adminsdk-...@...iam.gserviceaccount.com"`
-   - `FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"`
-3. If these environment variables are absent, the backend safely falls back to Database-only persistence without crashing the server.
+## App
+- `lib/features/notifications/`: list, bell with unread count, and `PushService`.
+- Push needs four public values in the app's `.env`: `FIREBASE_API_KEY`, `FIREBASE_APP_ID`, `FIREBASE_SENDER_ID`, `FIREBASE_PROJECT_ID`. No `google-services.json` is used. Without them, the list still works. Android only.
+- The Android channel ID `starq_updates` must match in `MainActivity.kt` and `push.provider.ts`.
+- Tapping a message opens the booking (customer, admin) or the partner dashboard (jobs).

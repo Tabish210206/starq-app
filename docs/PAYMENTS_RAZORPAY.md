@@ -15,6 +15,8 @@ We use a **Server-to-Server Webhook + Client Checkout** model to ensure payment 
    - **Capture proof:** Only a provider-confirmed capture (webhook entity, or the `/payments/verify` fetch/capture result) with the booking's order, currency and integer paise amount can confirm a booking. A checkout signature alone never does.
    - **State Update:** Under a booking row lock, `Payment` becomes `captured` and an unpaid `Booking` becomes `CONFIRMED` in one transaction. Replays of the same capture are no-ops; a capture on a cancelled, refunded or otherwise unpayable booking is recorded for staff reconciliation instead (see `docs/REFUND_RUNBOOK.md`).
 
+4. **Receipts:** `GET /payments/history` lists the customer's payments with a status (`PAID`, `REFUND_PENDING`, `REFUNDED`, `UNDER_REVIEW`, `FAILED`, `NOT_COMPLETED`) and Razorpay payment ID.
+
 ## Security Rules
 - NEVER check in `.env` containing live secrets.
 - NEVER embed `RAZORPAY_KEY_SECRET` in Dart code.

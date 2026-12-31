@@ -1,27 +1,31 @@
-# Admin / Ops Dashboard (Phase 12)
+# Admin
 
-## Overview
-This phase introduces the Admin role and operations dashboard for the STARQ platform. The system operates natively via the existing NestJS backend and Flutter app, leveraging `JWT` and `@Roles('ADMIN')` for robust security.
+Access needs the `ADMIN` role (`RolesGuard`). Admins land on `AdminDashboardScreen`.
 
-## Backend Architecture
-- **AdminModule**: Isolates administrative endpoints away from consumer APIs.
-- **RolesGuard**: Added `@Roles('ADMIN')` decorator to ensure no CUSTOMER or PARTNER can forge admin privileges. The JWT strategy extracts the role accurately from the database.
-- **Features**:
-  - `GET /admin/bookings`
-  - `GET /admin/bookings/:id`
-  - `GET /admin/partners`
-  - `GET /admin/partners/:id`
-  - `PATCH /admin/bookings/:id/assign-partner`
-  - `PATCH /admin/bookings/:id/reassign-partner`
-  - `PATCH /admin/bookings/:id/cancel`
-- **Idempotency & Safety**: All mutations (cancellation, assignment, reassignment) use Prisma `$transaction` scopes. If a partner is reassigned, their status elegantly toggles back to `AVAILABLE` while the newly chosen partner flips to `BUSY`.
+## Working a booking
+Payment confirms a booking; nobody confirms it by hand. The admin's job is to assign a partner. The **Requests** tab is the queue of paid bookings with no partner, most urgent first. The server returns `adminActions` for each booking and the app shows the first one as the main button.
 
-## Rules & Limitations
-- **Manual Assignment**: Can only be performed if the booking is `CONFIRMED` or `ASSIGNMENT_PENDING`, and the partner is `AVAILABLE`.
-- **Cancellation**: Cannot cancel if the service has already begun (`SERVICE_STARTED` onwards). If a payment is captured, it moves to `REFUND_PENDING` logically. (Physical Razorpay refunds must be dispatched natively via Razorpay Dashboard as requested to avoid spoofing).
-- **Notifications**: Automated notifications inherently trigger on reassignments or admin cancellations (e.g., both the customer and partner are immediately alerted).
+| Status | Admin action |
+|---|---|
+| `PENDING_PAYMENT`, `PAYMENT_PROCESSING`, `PAYMENT_FAILED` | Wait for payment, or cancel |
+| `CONFIRMED`, `ASSIGNMENT_PENDING` | Assign. If the slot has passed: reschedule |
+| `PARTNER_ASSIGNED` | Reassign, reschedule, cancel |
+| `PARTNER_ON_THE_WAY` | Reassign, cancel |
+| `PARTNER_ARRIVED` | Mark complete (only if the partner cannot), reassign, cancel |
+| `SERVICE_STARTED`, `SERVICE_IN_PROGRESS` | Mark complete, only if the partner cannot |
+| `SERVICE_COMPLETED`, `CUSTOMER_FEEDBACK_PENDING` | Close |
+| `REFUND_PENDING` | Refund in Razorpay, then record the refund ID ([runbook](REFUND_RUNBOOK.md)) |
+| `COMPLETED`, `CANCELLED`, `REFUNDED` | None |
 
-## Flutter Integration
-- **AdminProvider**: Encapsulates state for the Admin layout, preventing bleed-over into consumer code.
-- **AdminDashboardScreen**: Displays a tabbed interface (Bookings / Partners) for swift overview operations. Admin can tap a booking context menu to manually assign a partner or cancel directly.
-- **Routing**: `app_routes.dart` intercepts login natively and diverts users with the `ADMIN` role exactly to the Ops dashboard, preventing them from bypassing into consumer carts or partner screens.
+`backend/src/bookings/booking-payment-view.ts` is the source of truth for actions and for `paymentStatus` (`UNPAID`, `PAID`, `UNDER_REVIEW`, `REFUND_PENDING`, `REFUNDED`, `FAILED`).
+
+## Endpoints
+- `GET /admin/bookings`, `GET /admin/bookings/:id`
+- `GET /admin/partners?bookingId=` ranks partners for that slot with `isAvailableForSlot`, `conflictReason` and `coversArea`
+- `PATCH /admin/bookings/:id/assign-partner`, `reassign-partner`, `reschedule` (`{ scheduledAt }`), `complete`, `cancel`
+
+## Rules
+- Assigning locks the partner row and refuses overlapping jobs, so two admins cannot double-book someone.
+- Being offline or outside the area is shown but does not block a manual assignment.
+- Suspending or rejecting a partner removes their role and returns jobs they have not started to the queue. Jobs already under way stay active: call the partner or customer.
+- Every change notifies the customer and the partner.

@@ -27,8 +27,12 @@
 - **Review**: Ratings and feedback linked to Bookings.
 - **PointsLedger**: Rewards system tracking points additions/deductions.
 
+### Notifications
+- **Notification**: Each user's in-app messages. `dedupeKey` is unique and stops repeat sends.
+- **DeviceToken**: Phones registered for push.
+
 ## Booking State Machine
-Bookings flow strictly through these states:
+Who moves a booking between these states: [Partner Dispatch](PARTNER_DISPATCH.md#booking-status-lifecycle).
 - `DRAFT`
 - `PENDING_PAYMENT`
 - `PAYMENT_PROCESSING`

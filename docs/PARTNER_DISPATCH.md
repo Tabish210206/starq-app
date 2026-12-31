@@ -10,21 +10,27 @@ The `Partner` model extends the base `User` model, acting as a profile for servi
 - `serviceArea` allows geo-fencing (currently a string field for MVP).
 
 ## Automatic Partner Assignment
-Upon successful Razorpay test payment (verified via `/payments/verify`):
-1. The booking status transitions from `PENDING_PAYMENT` to `CONFIRMED`.
-2. The `PaymentsService` delegates to `AssignmentsService.autoAssign()`.
-3. The booking transitions to `ASSIGNMENT_PENDING`.
-4. The system queries for the first `AVAILABLE` partner.
-5. If found, a transaction:
-   - Updates the booking to `PARTNER_ASSIGNED`.
-   - Assigns the `partnerId`.
-   - Transitions the partner's status to `BUSY` to prevent overlapping bookings.
-   - Logs the transition in `BookingStatusHistory`.
-6. If no partner is available, the booking remains in `ASSIGNMENT_PENDING`.
+After a payment is confirmed, `AssignmentsService.autoAssign()` moves the booking to `ASSIGNMENT_PENDING` and looks for a partner who is active, online, covers the address and has no job overlapping the slot. It locks the partner row while assigning. If nobody fits, or `AUTO_ASSIGN_PARTNERS=false`, the booking waits in the admin's Requests tab.
+
+Partners start `OFFLINE` and the app has no online switch, so auto-assignment picks only partners an admin has set online.
 
 ## Booking Status Lifecycle
-Bookings proceed through the following verified states:
-`DRAFT` -> `PENDING_PAYMENT` -> `CONFIRMED` -> `ASSIGNMENT_PENDING` -> `PARTNER_ASSIGNED` -> `SERVICE_STARTED` -> `COMPLETED`.
+| From | To | Moved by |
+|---|---|---|
+| `PENDING_PAYMENT`, `PAYMENT_PROCESSING`, `PAYMENT_FAILED` | `CONFIRMED` | Razorpay capture (webhook or verify, whichever is first) |
+| `CONFIRMED` | `ASSIGNMENT_PENDING` | System, straight away |
+| `ASSIGNMENT_PENDING` | `PARTNER_ASSIGNED` | System or admin |
+| `PARTNER_ASSIGNED` | `ASSIGNMENT_PENDING` | Partner declines, or an admin removes the partner |
+| `PARTNER_ASSIGNED` | `PARTNER_ON_THE_WAY` → `PARTNER_ARRIVED` | Partner |
+| `PARTNER_ARRIVED` | `SERVICE_STARTED` | Partner, after 2 before photos |
+| `SERVICE_STARTED` | `SERVICE_IN_PROGRESS` | Partner |
+| `SERVICE_IN_PROGRESS` | `SERVICE_COMPLETED` | Partner, after 2 after photos |
+| `PARTNER_ARRIVED`, `SERVICE_STARTED`, `SERVICE_IN_PROGRESS` | `SERVICE_COMPLETED` | Admin, if the partner cannot finish |
+| `SERVICE_COMPLETED` | `COMPLETED` | Customer review, or admin closes it |
+| Before the wash starts | `CANCELLED`, or `REFUND_PENDING` if paid | Customer (more than 90 minutes before) or admin |
+| `REFUND_PENDING` | `REFUNDED` | Admin records the Razorpay refund ID |
+
+`CUSTOMER_FEEDBACK_PENDING` is in the schema but nothing sets it.
 
 ## Partner API
 Partners can access the system using their JWT token:

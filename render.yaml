@@ -48,6 +48,34 @@ services:
         sync: false
       - key: RAZORPAY_WEBHOOK_SECRET
         sync: false
+      - key: DIOTP_API_KEY
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_CLIENT_EMAIL
+        sync: false
+      - key: FIREBASE_PRIVATE_KEY
+        sync: false
+      - key: BOOKING_SMS_URL
+        sync: false
+      - key: BOOKING_SMS_TEMPLATE_ID
+        sync: false
+      - key: BOOKING_SMS_SENDER_ID
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: PARTNER_EARNING_PERCENT
+        sync: false
+      - key: AUTO_ASSIGN_PARTNERS
+        sync: false
 
 databases:
   - name: starq-db
