@@ -265,7 +265,7 @@ class PartnerProvider extends ChangeNotifier {
         final photoName = d['photoFilename']?.toString();
         for (final j in _jobs) {
           if (j.booking.id == bookingId) {
-            j.beforePhotosCount = hasPhoto ? 2 : 0;
+            j.beforePhotosCount = (d['beforeCount'] as num?)?.toInt() ?? (hasPhoto ? 2 : 0);
             j.beforePhotoName = photoName;
             notifyListeners();
             break;
@@ -416,7 +416,8 @@ class PartnerProvider extends ChangeNotifier {
   }
 
   void _manageTracking() {
-    if (activeJobs.isNotEmpty) {
+    // Share location only while travelling to or working at a customer, not for later jobs.
+    if (activeJobs.any((j) => j.rawStatus != 'PARTNER_ASSIGNED')) {
       _startTracking();
     } else {
       _stopTracking();

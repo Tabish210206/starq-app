@@ -1,8 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:starq_app/core/network/api_client.dart';
 import 'package:starq_app/core/widgets/bottom_nav_bar.dart';
 import 'package:starq_app/core/widgets/system_bar_inset.dart';
+import 'package:starq_app/features/auth/presentation/auth_provider.dart';
+import 'package:starq_app/features/notifications/notification_provider.dart';
+import 'package:starq_app/features/notifications/push_service.dart';
+import 'package:starq_app/main.dart';
 
+import 'support/january_fakes.dart';
 
 void main() {
   void screen(WidgetTester tester, {double bottom = 0, double right = 0, double keyboard = 0}) {
@@ -68,5 +75,24 @@ void main() {
     screen(tester, right: 48);
     await tester.pumpWidget(app(const Scaffold(body: SizedBox.expand(key: Key('body')))));
     expect(tester.getRect(find.byKey(const Key('body'))).right, 352);
+  });
+
+  testWidgets('the real app is wrapped', (tester) async {
+    screen(tester, bottom: 48);
+    final api = RecordingApi();
+    final auth = FakeAuth();
+    final notifications = NotificationProvider(api);
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        Provider<ApiClient>.value(value: api),
+        ChangeNotifierProvider<AuthProvider>.value(value: auth),
+        ChangeNotifierProvider.value(value: notifications),
+        Provider.value(value: PushService(api, auth, notifications, backend: FakePush(available: false))),
+      ],
+      child: const MyApp(),
+    ));
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.getRect(find.byType(Navigator).first).bottom, 752);
+    await tester.pumpWidget(const SizedBox());
   });
 }

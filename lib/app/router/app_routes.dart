@@ -29,7 +29,8 @@ import 'package:starq_app/features/booking/choose_location_screen.dart';
 import 'package:starq_app/features/booking/select_date_time_screen.dart';
 import 'package:starq_app/features/booking/booking_summary_screen.dart';
 import 'package:starq_app/features/booking/booking_details_screen.dart';
-import 'package:starq_app/features/payments/payment_screen.dart';
+import 'package:starq_app/features/notifications/notifications_screen.dart';
+import 'package:starq_app/features/payments/payment_history_screen.dart';
 import 'package:starq_app/features/booking/order_confirmed_screen.dart';
 
 import 'package:starq_app/features/services/bucket_wash_screen.dart';
@@ -228,8 +229,12 @@ GoRouter createAppRouter(AuthProvider authProvider) {
         builder: (context, state) => BookingDetailsScreen(bookingId: state.extra is String ? state.extra as String : null),
       ),
       GoRoute(
-        path: '/payment',
-        builder: (context, state) => const PaymentScreen(),
+        path: '/payments',
+        builder: (context, state) => const PaymentHistoryScreen(),
+      ),
+      GoRoute(
+        path: '/notifications',
+        builder: (context, state) => const NotificationsScreen(),
       ),
       GoRoute(
         path: '/order-confirmed',

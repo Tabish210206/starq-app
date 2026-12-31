@@ -4,6 +4,7 @@ import 'package:starq_app/core/widgets/custom_button.dart';
 import 'package:starq_app/core/widgets/starq_logo.dart';
 import 'package:starq_app/core/widgets/bottom_nav_bar.dart';
 import 'package:starq_app/app/theme/app_theme.dart';
+import 'package:starq_app/features/notifications/notification_bell.dart';
 import 'package:provider/provider.dart';
 import 'package:starq_app/features/providers/booking_provider.dart';
 import 'package:starq_app/features/vehicles/presentation/garage_provider.dart';
@@ -118,10 +119,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                       ],
                     ),
                   ),
-                  IconButton(
-                    onPressed: () {},
-                    icon: Icon(Icons.notifications_none, color: AppColors.textDark),
-                  ),
+                  const NotificationBell(),
                   GestureDetector(
                     onTap: () => context.push('/profile'),
                     child: const CircleAvatar(

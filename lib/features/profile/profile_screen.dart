@@ -76,6 +76,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'route': '/bookings'
       },
       {
+        'icon': Icons.receipt_long_outlined,
+        'title': 'Payments',
+        'subtitle': 'Receipts & refunds',
+        'route': '/payments'
+      },
+      {
+        'icon': Icons.notifications_none,
+        'title': 'Notifications',
+        'subtitle': 'Booking & payment updates',
+        'route': '/notifications'
+      },
+      {
         'icon': Icons.star_border,
         'title': 'STARQ Rewards',
         'subtitle': summary != null
@@ -127,7 +139,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               Row(
                 children: [
                   IconButton(
-                    onPressed: () => context.pop(),
+                    onPressed: () => context.canPop() ? context.pop() : context.go('/home'),
                     icon: Icon(Icons.arrow_back_ios_new,
                         size: 18, color: AppColors.textDark),
                   ),
@@ -187,15 +199,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             ),
                         ],
                       ),
-                    ),
-                    TextButton(
-                      onPressed: () {},
-                      style: TextButton.styleFrom(
-                        backgroundColor: Colors.white.withValues(alpha: 0.2),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(20)),
-                      ),
-                      child: const Text('Edit', style: TextStyle(color: Colors.white)),
                     ),
                   ],
                 ),

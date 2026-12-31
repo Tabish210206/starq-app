@@ -14,7 +14,8 @@ class RouteNames {
   static const String addLocation = '/add-location';
   static const String vehicleConsent = '/vehicle-consent';
   static const String bookingSummary = '/booking-summary';
-  static const String payment = '/payment';
+  static const String payments = '/payments';
+  static const String notifications = '/notifications';
   static const String orderConfirmed = '/order-confirmed';
   static const String bookingDetails = '/booking-details';
   static const String liveTracking = '/live-tracking';

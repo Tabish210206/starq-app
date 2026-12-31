@@ -8,6 +8,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:starq_app/app/theme/app_theme.dart';
 import 'package:starq_app/core/widgets/starq_logo.dart';
 import 'package:starq_app/features/auth/presentation/auth_provider.dart';
+import 'package:starq_app/features/notifications/notification_bell.dart';
+import 'package:starq_app/features/notifications/notification_provider.dart';
 import 'package:starq_app/features/profile/account_deletion.dart';
 import 'package:starq_app/features/providers/partner_provider.dart';
 
@@ -30,7 +32,9 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     });
     // Poll for newly assigned jobs every 30 seconds
     _poll = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) context.read<PartnerProvider>().refreshAll();
+      if (!mounted) return;
+      context.read<PartnerProvider>().refreshAll();
+      context.read<NotificationProvider?>()?.refresh();
     });
   }
 
@@ -96,6 +100,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
               icon: const Icon(Icons.refresh),
               onPressed: provider.isLoading ? null : () => provider.refreshAll(),
             ),
+            const NotificationBell(),
             PartnerAccountMenu(onDeleted: provider.clear),
             IconButton(tooltip: 'Log out', icon: const Icon(Icons.logout), onPressed: _logout),
           ],

@@ -55,6 +55,10 @@ val validateReleaseInputs = tasks.register("validateReleaseInputs") {
             "GOOGLE_MAPS_API_KEY" to Regex("""AIza[A-Za-z0-9_-]{35}"""),
             "RAZORPAY_KEY_ID" to Regex("""(?:rzp_(?:live|test)_[A-Za-z0-9]+)?"""),
             "APP_ENV" to Regex("production"),
+            "FIREBASE_API_KEY" to Regex("""AIza[A-Za-z0-9_-]{35}"""),
+            "FIREBASE_APP_ID" to Regex("""1:[0-9]+:android:[0-9a-f]+"""),
+            "FIREBASE_SENDER_ID" to Regex("""[0-9]+"""),
+            "FIREBASE_PROJECT_ID" to Regex("""[a-z0-9-]+"""),
             "GOOGLE_SERVER_CLIENT_ID" to Regex("""[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com"""),
         )
         val seen = mutableSetOf<String>()

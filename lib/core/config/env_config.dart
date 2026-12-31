@@ -1,3 +1,4 @@
+import 'package:firebase_core/firebase_core.dart' show FirebaseOptions;
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter/foundation.dart';
 
@@ -46,6 +47,17 @@ class EnvConfig {
   static String? get googleServerClientId {
     final id = dotenv.env['GOOGLE_SERVER_CLIENT_ID'];
     return (id == null || id.isEmpty) ? null : id;
+  }
+
+  /// Public Firebase client settings for push. Null (push off) until all four are set.
+  static FirebaseOptions? get firebaseOptions {
+    String read(String key) => dotenv.env[key]?.trim() ?? '';
+    final apiKey = read('FIREBASE_API_KEY');
+    final appId = read('FIREBASE_APP_ID');
+    final senderId = read('FIREBASE_SENDER_ID');
+    final projectId = read('FIREBASE_PROJECT_ID');
+    if ([apiKey, appId, senderId, projectId].any((v) => v.isEmpty)) return null;
+    return FirebaseOptions(apiKey: apiKey, appId: appId, messagingSenderId: senderId, projectId: projectId);
   }
 
   static String get appEnv => dotenv.env['APP_ENV'] ?? 'development';
