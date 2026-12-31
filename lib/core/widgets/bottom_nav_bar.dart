@@ -43,32 +43,38 @@ class AppBottomNav extends StatelessWidget {
         children: List.generate(items.length, (i) {
           final item = items[i];
           final bool selected = i == currentIndex;
-          final Color color = selected ? AppColors.primary : AppColors.textLight;
+          final Color color =
+              selected ? AppColors.primary : AppColors.textLight;
 
-          return InkWell(
-            onTap: () {
-              if (selected) return;
-              if (item.route != null) {
-                context.go(item.route!);
-              } else {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('${item.label} — coming soon')),
-                );
-              }
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(item.icon, color: color, size: 22),
-                  const SizedBox(height: 3),
-                  Text(item.label,
-                      style: TextStyle(
-                          color: color,
-                          fontSize: 11,
-                          fontWeight: selected ? FontWeight.w700 : FontWeight.w400)),
-                ],
+          return Expanded(
+            child: InkWell(
+              onTap: () {
+                if (selected) return;
+                if (item.route != null) {
+                  context.go(item.route!);
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('${item.label} — coming soon')),
+                  );
+                }
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(item.icon, color: color, size: 22),
+                    const SizedBox(height: 3),
+                    Text(item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: color,
+                            fontSize: 11,
+                            fontWeight:
+                                selected ? FontWeight.w700 : FontWeight.w400)),
+                  ],
+                ),
               ),
             ),
           );

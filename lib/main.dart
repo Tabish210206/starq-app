@@ -4,6 +4,7 @@ import 'package:starq_app/app/router/app_routes.dart';
 import 'package:starq_app/app/theme/app_theme.dart';
 import 'package:starq_app/core/network/api_client.dart';
 import 'package:starq_app/core/storage/secure_storage_service.dart';
+import 'package:starq_app/core/widgets/system_bar_inset.dart';
 import 'package:starq_app/features/auth/presentation/auth_provider.dart';
 import 'package:starq_app/features/providers/vehicle_provider.dart';
 import 'package:starq_app/features/providers/booking_provider.dart';
@@ -73,6 +74,7 @@ class MyApp extends StatelessWidget {
     return MaterialApp.router(
       routerConfig: createAppRouter(authProvider),
       theme: appTheme,
+      builder: (context, child) => SystemBarInset(child: child!),
     );
   }
 }
