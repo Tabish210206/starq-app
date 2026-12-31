@@ -1,4 +1,6 @@
+import 'package:starq_app/core/utils/ist_date_time.dart';
 import 'package:starq_app/features/addresses/domain/address.dart';
+import 'package:starq_app/features/payments/payment_receipt.dart';
 import 'package:starq_app/features/services/domain/service_item.dart';
 import 'package:starq_app/features/vehicles/domain/vehicle.dart';
 
@@ -50,11 +52,12 @@ class BookingPartner {
           json['full_name'] as String? ??
           'STARQ Partner',
       phone: json['phone'] as String? ?? userMap?['phone'] as String? ?? '',
-      rating: (json['rating'] as num? ?? 4.8).toDouble(),
+      // 0 means not rated yet; never invent a score or a job count.
+      rating: (json['rating'] as num? ?? 0).toDouble(),
       completedJobs: json['completed_jobs'] as int? ??
           json['total_completed_jobs'] as int? ??
           json['totalCompletedJobs'] as int? ??
-          120,
+          0,
       avatarUrl: json['avatar_url'] as String? ?? json['avatarUrl'] as String?,
     );
   }
@@ -76,6 +79,7 @@ class Booking {
   final DateTime createdAt;
   final bool paymentUnderReview;
   final bool hasProcessedRefund;
+  final List<PaymentReceipt> receipts;
 
   Booking({
     required this.id,
@@ -93,6 +97,7 @@ class Booking {
     required this.createdAt,
     this.paymentUnderReview = false,
     this.hasProcessedRefund = false,
+    this.receipts = const [],
   });
 
   bool get isActive =>
@@ -133,6 +138,8 @@ class Booking {
         return 'Refunded';
       case BookingStatus.confirmed:
         return 'Confirmed';
+      case BookingStatus.assignmentPending:
+        return 'Finding Partner';
       case BookingStatus.partnerAssigned:
         return 'Partner Assigned';
       case BookingStatus.providerOnTheWay:
@@ -151,6 +158,44 @@ class Booking {
         return 'Cancelled';
       default:
         return 'Processing';
+    }
+  }
+
+  /// What happens next, in the customer's words.
+  String get nextStep {
+    if (paymentUnderReview) return 'Our team is checking your payment. Please do not pay again.';
+    switch (status) {
+      case BookingStatus.draft:
+      case BookingStatus.pendingPayment:
+      case BookingStatus.paymentFailed:
+        return 'Complete the payment to confirm this booking.';
+      case BookingStatus.paymentProcessing:
+        return 'We are checking your payment. Please do not pay again.';
+      case BookingStatus.confirmed:
+      case BookingStatus.assignmentPending:
+        return 'Payment received. We are assigning a partner and will notify you.';
+      case BookingStatus.partnerAssigned:
+        return 'Your partner will set off before the scheduled time.';
+      case BookingStatus.providerOnTheWay:
+        return 'Your partner is travelling to you. Keep your vehicle accessible.';
+      case BookingStatus.arrived:
+        return 'Your partner is at your location and will start shortly.';
+      case BookingStatus.serviceStarted:
+      case BookingStatus.serviceInProgress:
+        return 'Your vehicle is being cleaned. We will notify you when it is ready.';
+      case BookingStatus.serviceCompleted:
+      case BookingStatus.customerFeedbackPending:
+        return 'Your vehicle is ready. Please rate the service.';
+      case BookingStatus.completed:
+        return 'All done. Thank you for choosing STARQ.';
+      case BookingStatus.cancelled:
+        return 'This booking was cancelled. You can book again any time.';
+      case BookingStatus.refundPending:
+        return 'STARQ is sending your refund to the original payment method.';
+      case BookingStatus.refunded:
+        return 'Refund sent. Your bank may take longer to show it.';
+      case BookingStatus.unknown:
+        return 'Pull down to refresh, or update the app to see this status.';
     }
   }
 
@@ -224,7 +269,7 @@ class Booking {
         json['timeSlot'] as String? ??
         '';
     if (timeSlot.isEmpty && rawDateStr != null) {
-      final local = scheduledDate.toLocal();
+      final local = IstDateTime.toIst(scheduledDate);
       final hour = local.hour;
       final minute = local.minute.toString().padLeft(2, '0');
       final period = hour >= 12 ? 'PM' : 'AM';
@@ -265,6 +310,10 @@ class Booking {
       createdAt: createdAt,
       paymentUnderReview: json['paymentUnderReview'] == true,
       hasProcessedRefund: json['hasProcessedRefund'] == true,
+      receipts: (json['receipts'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => PaymentReceipt.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
     );
   }
 

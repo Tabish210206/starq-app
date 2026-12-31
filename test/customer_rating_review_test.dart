@@ -91,7 +91,7 @@ class FakeBookingProvider extends BookingProvider {
   Future<void> fetchActiveBooking() async {}
 
   @override
-  Future<void> fetchBookingById(String id) async {}
+  Future<void> fetchBookingById(String id, {bool quiet = false}) async {}
 
   @override
   Future<Map<String, dynamic>?> checkReviewStatus(String bookingId) async {

@@ -78,7 +78,6 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   @override
   void initState() {
     super.initState();
-    _loadBooking();
     _fetch();
     _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (mounted) _fetch();
@@ -110,6 +109,9 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
     try {
       final data = await _repo.tracking(widget.bookingId);
       if (!mounted) return;
+      final now = data['booking'] is Map ? asJsonMap(data['booking'])['status'] : null;
+      final before = _data['booking'] is Map ? asJsonMap(_data['booking'])['status'] : null;
+      if (now != before) _loadBooking(); // The buttons below follow the status.
       setState(() {
         _data = data;
         _loading = false;
@@ -270,7 +272,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                             active
                                 ? 'Live GPS on · updated $updatedAgo'
                                 : (cancelled
-                                    ? 'This booking was cancelled.'
+                                    ? (_full?.nextStep ?? 'This booking was cancelled.')
                                     : (reason != null && reason.isNotEmpty ? reason : 'Waiting for partner…')),
                             style: TextStyle(
                               fontSize: 13,
@@ -421,7 +423,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                                     color: done ? AppColors.textDark : AppColors.textLight,
                                   )),
                               Text(
-                                i == 1 && status == 'ASSIGNMENT_PENDING' ? 'Finding the nearest partner…' : _steps[i].$3,
+                                i == 1 && step == 0 ? 'We are assigning a partner' : _steps[i].$3,
                                 style: const TextStyle(fontSize: 12, color: AppColors.textLight),
                               ),
                               const SizedBox(height: 10),

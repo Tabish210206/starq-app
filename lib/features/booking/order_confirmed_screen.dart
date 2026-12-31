@@ -5,6 +5,7 @@ import 'package:starq_app/app/theme/app_theme.dart';
 import 'package:starq_app/core/widgets/custom_button.dart';
 import 'package:starq_app/features/booking/presentation/booking_flow_provider.dart';
 import 'package:starq_app/features/vehicles/presentation/garage_provider.dart';
+import 'package:starq_app/features/payments/payment_receipt.dart';
 import 'package:intl/intl.dart';
 
 class OrderConfirmedScreen extends StatelessWidget {
@@ -28,10 +29,8 @@ class OrderConfirmedScreen extends StatelessWidget {
         bookingFlow.service?.name ??
         'Professional Doorstep Wash';
 
-    final scheduledDate = (data?['date'] is DateTime)
-        ? data!['date'] as DateTime
-        : (bookingFlow.date ?? DateTime.now());
-    final dateStr = DateFormat('EEE, d MMM yyyy').format(scheduledDate.toLocal());
+    final scheduledDate = data?['date'] is DateTime ? data!['date'] as DateTime : bookingFlow.date;
+    final dateStr = scheduledDate == null ? '' : '${DateFormat('EEE, d MMM yyyy').format(scheduledDate.toLocal())} · ';
 
     final timeStr = data?['timeSlot']?.toString() ??
         data?['time']?.toString() ??
@@ -42,13 +41,14 @@ class OrderConfirmedScreen extends StatelessWidget {
         bookingFlow.address?.fullAddress ??
         'Your selected service address';
 
+    final paymentId = data?['paymentId']?.toString();
     final id = bookingId ?? '';
     final bookingRef = id.length >= 8 ? 'STQ-${id.substring(0, 8).toUpperCase()}' : 'STQ-PENDING';
 
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
-        title: const Text('Order Confirmed'),
+        title: const Text('Booking confirmed'),
         automaticallyImplyLeading: false,
         actions: [
           IconButton(
@@ -87,54 +87,34 @@ class OrderConfirmedScreen extends StatelessWidget {
               ),
               const SizedBox(height: 20),
 
-              // LIVE SERVICE STATUS BANNER
+              // PAYMENT RECEIPT
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [AppColors.primary, AppColors.primary.withValues(alpha: 0.85)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
+                  color: Colors.green.shade50,
+                  border: Border.all(color: Colors.green.shade200),
                   borderRadius: BorderRadius.circular(14),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.primary.withValues(alpha: 0.25),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.2),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.directions_car, color: Colors.white, size: 28),
+                    Text(
+                      amount == null ? 'Payment received' : 'Payment of ${moneyFromPaise((amount! * 100).round())} received',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
                     ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Service On The Way',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Our verified partner is scheduled to arrive at your location on $dateStr.',
-                            style: const TextStyle(color: Colors.white, fontSize: 12),
-                          ),
-                        ],
+                    if (paymentId != null) ...[
+                      const SizedBox(height: 4),
+                      SelectableText('Payment ID $paymentId', style: const TextStyle(fontSize: 12.5)),
+                    ],
+                    const SizedBox(height: 8),
+                    const Text('Next, we assign a partner. You will get a notification when that is done.'),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                        onPressed: () => context.push('/payments'),
+                        child: const Text('See all payments'),
                       ),
                     ),
                   ],
@@ -214,12 +194,12 @@ class OrderConfirmedScreen extends StatelessWidget {
                           const Divider(height: 18),
                           _detailRow(Icons.directions_car, 'Vehicle', vehicleTitle),
                           const Divider(height: 18),
-                          _detailRow(Icons.calendar_month, 'Date & Time', '$dateStr · $timeStr'),
+                          _detailRow(Icons.calendar_month, 'Date & Time', '$dateStr$timeStr'),
                           const Divider(height: 18),
                           _detailRow(Icons.place, 'Address', addressStr),
                           if (amount != null) ...[
                             const Divider(height: 18),
-                            _detailRow(Icons.payments_outlined, 'Paid', '₹${amount!.toStringAsFixed(2)}'),
+                            _detailRow(Icons.payments_outlined, 'Paid', moneyFromPaise((amount! * 100).round())),
                           ],
                         ],
                       ),
@@ -232,11 +212,11 @@ class OrderConfirmedScreen extends StatelessWidget {
 
               // ACTION BUTTONS
               AppButton(
-                text: 'Live Service Tracking',
-                trailingIcon: Icons.my_location,
+                text: 'View booking',
+                trailingIcon: Icons.arrow_forward,
                 onPressed: () {
                   if (id.isNotEmpty) {
-                    context.push('/live-tracking', extra: id);
+                    context.push('/booking-details', extra: id);
                   } else {
                     context.go('/bookings');
                   }

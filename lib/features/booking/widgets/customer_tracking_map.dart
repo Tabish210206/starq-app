@@ -47,7 +47,7 @@ class _CustomerTrackingMapState extends State<CustomerTrackingMap> {
       final data = response.data;
       if (data['available'] == true) {
         setState(() {
-          _partnerLoc = LatLng(data['latitude'], data['longitude']);
+          _partnerLoc = LatLng((data['latitude'] as num).toDouble(), (data['longitude'] as num).toDouble());
           _lastUpdated = DateTime.parse(data['recordedAt']);
           final diff = DateTime.now().difference(_lastUpdated!).inSeconds;
           _statusMessage = 'Partner location updated $diff sec ago';

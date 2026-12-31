@@ -105,7 +105,7 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> {
       ),
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true || !context.mounted) return;
 
     final bp = context.read<BookingProvider>();
     final success = await bp.cancelBooking(b.id, reason: 'Customer requested cancellation from My Bookings');
@@ -177,7 +177,8 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
+            child: Wrap(
+              runSpacing: 8,
               children: [
                 _chip('active', 'Active (${active.length})'),
                 _chip('completed', 'Completed (${completed.length})'),
@@ -287,7 +288,12 @@ class _BookingsHistoryScreenState extends State<BookingsHistoryScreen> {
                                         '${AppFormatters.date(b.scheduledDate)} · ${b.scheduledTimeSlot}',
                                         style: AppTextStyles.body.copyWith(color: AppColors.textLight, fontSize: 12),
                                       ),
-                                      if (b.isActive)
+                                      if (b.isActive || b.canCheckPayment || b.status == BookingStatus.refundPending)
+                                        Padding(
+                                          padding: const EdgeInsets.only(top: 4),
+                                          child: Text(b.nextStep, style: const TextStyle(fontSize: 12, color: AppColors.textDark)),
+                                        ),
+                                      if (b.canTrack)
                                         const Padding(
                                           padding: EdgeInsets.only(top: 4),
                                           child: Row(children: [

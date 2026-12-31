@@ -518,6 +518,7 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
     if (!_isSubmitting) setState(() => _isCheckingOrder = true);
     final provider = context.read<BookingProvider>();
     final me = context.read<AuthProvider?>()?.currentUser;
+    String? paymentId;
     void message(String text) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -600,6 +601,7 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
             _isCheckoutOpen = false;
             _isVerifying = true;
           });
+          paymentId = payment.id;
           response = await provider.verifyPayment(orderId, payment.id, payment.signature);
         }
         if (!mounted) return;
@@ -616,6 +618,7 @@ class _BookingSummaryScreenState extends State<BookingSummaryScreen> {
           context.go('/order-confirmed', extra: {
             'bookingId': bookingId, 'amount': paise / 100, 'date': date ?? widget.data?['date'],
             'timeSlot': time, 'vehicleTitle': vehicleTitle, 'serviceTitle': serviceTitle, 'addressStr': address,
+            'paymentId': paymentId,
           });
         case 'closed':
           message('This booking is no longer payable. See My Bookings for its current status.');

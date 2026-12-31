@@ -141,9 +141,10 @@ class BookingProvider extends ChangeNotifier {
       final list = (raw as List)
           .map((e) => bm.Booking.fromJson(e is Map<String, dynamic> ? e : Map<String, dynamic>.from(e as Map)))
           .toList();
-      _activeBooking = list.firstWhere(
+      _error = null;
+      _activeBooking = list.isEmpty ? null : list.firstWhere(
         (b) => b.isActive,
-        orElse: () => list.isNotEmpty ? list.first : null as dynamic,
+        orElse: () => list.first,
       );
       if (_activeBooking != null) {
         try {
@@ -165,14 +166,18 @@ class BookingProvider extends ChangeNotifier {
       }
       notifyListeners();
     } catch (e) {
-      _error = e.toString();
+      _error = e is AppException ? e.message : 'Could not load your booking.';
+      notifyListeners();
     }
   }
 
-  Future<void> fetchBookingById(String id) async {
-    _isLoading = true;
-    _error = null;
-    notifyListeners();
+  /// [quiet] refreshes in the background without showing progress or replacing a loaded booking with an error.
+  Future<void> fetchBookingById(String id, {bool quiet = false}) async {
+    if (!quiet) {
+      _isLoading = true;
+      _error = null;
+      notifyListeners();
+    }
     try {
       final response = await _apiClient.get('/bookings/$id');
       final dynamic rawDetail = response.data;
@@ -187,9 +192,9 @@ class BookingProvider extends ChangeNotifier {
         }
       }
     } catch (e) {
-      _error = e.toString();
+      if (!quiet) _error = e is AppException ? e.message : 'Could not load this booking.';
     } finally {
-      _isLoading = false;
+      if (!quiet) _isLoading = false;
       notifyListeners();
     }
   }

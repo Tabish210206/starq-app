@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -7,6 +9,7 @@ import 'package:starq_app/core/widgets/custom_button.dart';
 import 'package:starq_app/app/theme/app_theme.dart';
 import 'package:starq_app/features/providers/booking_provider.dart';
 import 'package:starq_app/features/booking/domain/booking_model.dart' as bm;
+import 'package:starq_app/features/payments/payment_receipt.dart';
 import 'widgets/customer_tracking_map.dart';
 
 class BookingDetailsScreen extends StatefulWidget {
@@ -28,6 +31,8 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
   final TextEditingController _commentController = TextEditingController();
   bool _isSubmittingReview = false;
   String? _reviewError;
+  Timer? _poll;
+  bool _loadedOnce = false;
 
   @override
   void initState() {
@@ -40,20 +45,41 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
         await bp.fetchActiveBooking();
       }
 
-      final booking = bp.activeBooking;
-      if (booking != null && booking.isCompleted) {
-        _checkReviewStatus(booking.id);
+      if (!mounted) return;
+      setState(() => _loadedOnce = true);
+    });
+    // Keep the status current while the screen is open, until nothing more can change.
+    _poll = Timer.periodic(const Duration(seconds: 20), (_) {
+      final booking = _shown(context.read<BookingProvider>());
+      if (booking != null && (booking.isActive || booking.canCheckPayment || booking.status == bm.BookingStatus.refundPending)) {
+        context.read<BookingProvider>().fetchBookingById(booking.id, quiet: true);
       }
     });
   }
 
+  /// The provider keeps one booking for the whole app; never show a different one than was opened.
+  bm.Booking? _shown(BookingProvider provider) {
+    final booking = provider.activeBooking;
+    final wanted = widget.bookingId ?? '';
+    return wanted.isEmpty || booking?.id == wanted ? booking : null;
+  }
+
+  Future<void> _reload() {
+    final provider = context.read<BookingProvider>();
+    return (widget.bookingId ?? '').isEmpty ? provider.fetchActiveBooking() : provider.fetchBookingById(widget.bookingId!);
+  }
+
+  void _back() => context.canPop() ? context.pop() : context.go('/bookings');
+
   @override
   void dispose() {
+    _poll?.cancel();
     _commentController.dispose();
     super.dispose();
   }
 
   Future<void> _checkReviewStatus(String bookingId) async {
+    _checkedReview = true; // Ask once; build runs often.
     try {
       final d = await context.read<BookingProvider>().checkReviewStatus(bookingId);
       if (!mounted) return;
@@ -220,18 +246,35 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<BookingProvider>();
-    final booking = provider.activeBooking;
+    final booking = _shown(provider);
 
     if (booking == null) {
+      final done = _loadedOnce && !provider.isLoading;
       return Scaffold(
-        appBar: AppBar(title: const Text('Booking Details')),
-        body: const Center(child: CircularProgressIndicator()),
+        appBar: AppBar(title: const Text('Booking Details'), leading: BackButton(onPressed: _back)),
+        body: Center(
+          child: !done
+              ? const CircularProgressIndicator()
+              : Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(provider.error ?? 'No booking to show yet.', textAlign: TextAlign.center, style: AppTextStyles.body),
+                      const SizedBox(height: 12),
+                      TextButton(onPressed: _reload, child: const Text('Try again')),
+                    ],
+                  ),
+                ),
+        ),
       );
     }
 
     // Trigger review check if booking is completed and not checked yet
     if (booking.isCompleted && !_checkedReview) {
-      _checkReviewStatus(booking.id);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_checkedReview) _checkReviewStatus(booking.id);
+      });
     }
 
     return Scaffold(
@@ -245,7 +288,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
               child: Row(
                 children: [
                   IconButton(
-                    onPressed: () => context.pop(),
+                    onPressed: _back,
                     icon: Icon(Icons.arrow_back_ios_new,
                         size: 18, color: AppColors.textDark),
                   ),
@@ -272,7 +315,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _buildProgressIndicator(booking.status),
+                    _buildProgressIndicator(booking),
                     if (booking.status == bm.BookingStatus.refundPending || booking.paymentUnderReview)
                       const Text('STARQ staff are reviewing this payment. Check here for refund updates.'),
                     if (booking.status == bm.BookingStatus.refunded || booking.hasProcessedRefund)
@@ -356,11 +399,20 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                       children: [
                         Text('Total Amount', style: AppTextStyles.subheading),
                         Text(
-                          '₹${booking.finalTotalAmount}',
+                          moneyFromPaise((booking.finalTotalAmount * 100).round()),
                           style: AppTextStyles.subheading.copyWith(color: AppColors.primary),
                         ),
                       ],
                     ),
+                    for (final receipt in booking.receipts) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        '${receipt.statusLabel} ${receipt.amount} on ${DateFormat('d MMM yyyy, h:mm a').format(receipt.createdAt.toLocal())}',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      if (receipt.reference != null)
+                        SelectableText('Payment ID ${receipt.reference}', style: AppTextStyles.body.copyWith(fontSize: 12.5)),
+                    ],
                     const SizedBox(height: 16),
                     if (booking.partner != null)
                       Container(
@@ -388,7 +440,8 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                                     children: [
                                       const Icon(Icons.star, color: Colors.amber, size: 14),
                                       const SizedBox(width: 4),
-                                      Text('${booking.partner!.rating}', style: AppTextStyles.body),
+                                      Text(booking.partner!.rating > 0 ? booking.partner!.rating.toStringAsFixed(1) : 'New partner',
+                                          style: AppTextStyles.body),
                                     ],
                                   ),
                                 ],
@@ -481,13 +534,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                   const SizedBox(height: 6),
                   AppButton(
                     text: 'Refresh',
-                    onPressed: () {
-                      if (widget.bookingId != null) {
-                        provider.fetchBookingById(widget.bookingId!);
-                      } else {
-                        provider.fetchActiveBooking();
-                      }
-                    },
+                    onPressed: _reload,
                   ),
                 ],
               ),
@@ -563,7 +610,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Review Saved (+10 Points)',
+                  const Text('Rate later (+10 points)',
                       style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E40AF))),
                   const SizedBox(height: 2),
                   const Text('You can rate this service anytime from the Rewards tab to earn 10 STARQ Points.',
@@ -671,7 +718,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                 setState(() => _skippedForNow = true);
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
-                    content: Text('Review saved! You can complete it later in the Rewards tab (+10 points).'),
+                    content: Text('You can rate this service later in the Rewards tab (+10 points).'),
                   ),
                 );
               },
@@ -686,14 +733,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
     );
   }
 
-  Widget _buildProgressIndicator(bm.BookingStatus status) {
-    String currentStatus = 'Confirmed';
-    if (status == bm.BookingStatus.partnerAssigned) currentStatus = 'Partner Assigned';
-    if (status == bm.BookingStatus.providerOnTheWay) currentStatus = 'Partner On The Way';
-    if (status == bm.BookingStatus.arrived) currentStatus = 'Arrived';
-    if (status == bm.BookingStatus.serviceStarted || status == bm.BookingStatus.serviceInProgress) currentStatus = 'In Progress';
-    if (status == bm.BookingStatus.completed || status == bm.BookingStatus.serviceCompleted) currentStatus = 'Completed';
-
+  Widget _buildProgressIndicator(bm.Booking booking) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -705,9 +745,16 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
           const Icon(Icons.info_outline, color: AppColors.primary),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              'Status: $currentStatus',
-              style: AppTextStyles.subheading.copyWith(color: AppColors.primary),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  booking.paymentUnderReview ? 'Payment being checked' : booking.statusDisplay,
+                  style: AppTextStyles.subheading.copyWith(color: AppColors.primary),
+                ),
+                const SizedBox(height: 2),
+                Text(booking.nextStep, style: AppTextStyles.body.copyWith(color: AppColors.textDark)),
+              ],
             ),
           ),
         ],
